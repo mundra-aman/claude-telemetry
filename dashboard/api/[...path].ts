@@ -7,22 +7,30 @@ import * as authCallback from "../functions/api/auth/callback.js";
 import * as authLogin from "../functions/api/auth/login.js";
 import * as authMe from "../functions/api/auth/me.js";
 import * as authResetPassword from "../functions/api/auth/reset-password.js";
+import * as authTelegram from "../functions/api/auth/telegram.js";
 import * as blocks from "../functions/api/blocks.js";
 import * as config from "../functions/api/config.js";
 import * as cronCheckNotifications from "../functions/api/cron-check-notifications.js";
 import * as dailyUsage from "../functions/api/daily-usage.js";
+import * as dbMigrations from "../functions/api/db-migrations.js";
 import * as deleteMachine from "../functions/api/delete-machine.js";
+import * as effortBreakdown from "../functions/api/effort-breakdown.js";
 import * as exportDaily from "../functions/api/export-daily.js";
 import * as exportSessions from "../functions/api/export-sessions.js";
 import * as generateAgentConfig from "../functions/api/generate-agent-config.js";
 import * as machineSummary from "../functions/api/machine-summary.js";
 import * as machines from "../functions/api/machines.js";
+import * as modelUsage from "../functions/api/model-usage.js";
 import * as preferences from "../functions/api/preferences.js";
 import * as projectCosts from "../functions/api/project-costs.js";
 import * as rateLimits from "../functions/api/rate-limits.js";
+import * as retention from "../functions/api/retention.js";
 import * as sessions from "../functions/api/sessions.js";
 import * as statsExtra from "../functions/api/stats-extra.js";
+import * as telegram from "../functions/api/telegram.js";
+import * as telegramWebhook from "../functions/api/telegram-webhook.js";
 import * as usageSummary from "../functions/api/usage-summary.js";
+import * as versions from "../functions/api/versions.js";
 import * as weeklyEstimate from "../functions/api/weekly-estimate.js";
 
 type CloudflareHandler = (context: {
@@ -37,27 +45,37 @@ type RouteModule = Record<string, unknown>;
 
 const routes: Record<string, RouteModule> = {
   "analytics/compare-periods": analyticsComparePeriods,
+  "analytics-compare-periods": analyticsComparePeriods,
   "analytics/trends": analyticsTrends,
+  "analytics-trends": analyticsTrends,
   "auth/callback": authCallback,
   "auth/login": authLogin,
   "auth/me": authMe,
   "auth/reset-password": authResetPassword,
+  "auth/telegram": authTelegram,
   blocks,
   config,
   "cron-check-notifications": cronCheckNotifications,
   "daily-usage": dailyUsage,
+  "db-migrations": dbMigrations,
   "delete-machine": deleteMachine,
+  "effort-breakdown": effortBreakdown,
   "export-daily": exportDaily,
   "export-sessions": exportSessions,
   "generate-agent-config": generateAgentConfig,
   "machine-summary": machineSummary,
   machines,
+  "model-usage": modelUsage,
   preferences,
   "project-costs": projectCosts,
   "rate-limits": rateLimits,
+  retention,
   sessions,
   "stats-extra": statsExtra,
+  telegram,
+  "telegram-webhook": telegramWebhook,
   "usage-summary": usageSummary,
+  versions,
   "weekly-estimate": weeklyEstimate,
 };
 

@@ -25,9 +25,9 @@ This fork includes:
 
 - Vercel Functions support through `dashboard/api/[...path].ts`
 - Supabase email/password login and password recovery
-- Windows `npx.cmd` and PowerShell hook support
-- A pinned `ccusage@18.0.11` collector with flexible JSON parsing
-- A 10-minute collector timeout for slower first-time `npx` runs
+- Sign-in with a code from your Telegram bot, alongside the password
+- Flexible ccusage JSON parsing (upstream now bundles Node.js and a pinned ccusage, so `npx` is no longer needed)
+- Synced with upstream v0.4.0
 
 ## Production Inventory
 
@@ -36,7 +36,7 @@ This fork includes:
 | GitHub repository | `https://github.com/mundra-aman/claude-telemetry` |
 | Dashboard | `https://claude-telemetry.vercel.app` |
 | Vercel Root Directory | `dashboard` |
-| Authentication | Supabase email and password |
+| Authentication | Supabase email and password, or a Telegram code |
 
 The login password, Supabase `service_role` key, database password, machine API
 keys, and `CRON_SECRET` are intentionally **not stored in this repository**.
@@ -50,7 +50,7 @@ respective control planes.
 
 | Component | Technology | Location |
 | --- | --- | --- |
-| Agent | Python 3.11+, `ccusage@18.0.11` | `agent/` and every enrolled computer |
+| Agent | Python 3.11+, bundled pinned `ccusage` | `agent/` and every enrolled computer |
 | Dashboard | React, Vite, TailwindCSS, Recharts | `dashboard/src/` |
 | API | Vercel catch-all function | `dashboard/api/[...path].ts` |
 | API handlers | Cloudflare-compatible function modules | `dashboard/functions/` |

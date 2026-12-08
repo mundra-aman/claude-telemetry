@@ -1,95 +1,274 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../contexts/AuthContext";
+import { IconSend } from "../components/icons";
+
+const EMAIL_KEY = "claude_tracker_login_email";
+
+type Step = "email" | "code";
+
+interface TelegramAuthResponse {
+  sent?: boolean;
+  bot_username?: string | null;
+  access_token?: string;
+  refresh_token?: string;
+  error?: string;
+  fallback?: string;
+  retry_in?: number;
+}
+
+async function telegramAuth(body: Record<string, string>): Promise<{ status: number; data: TelegramAuthResponse }> {
+  try {
+    const res = await fetch("/api/auth/telegram", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = (await res.json().catch(() => ({}))) as TelegramAuthResponse;
+    return { status: res.status, data };
+  } catch {
+    return { status: 0, data: { error: "Network error. Check your connection." } };
+  }
+}
 
 export function Login() {
-  const { login } = useAuth();
-  const [email, setEmail] = useState("");
+  const { login, loginWithTokens } = useAuth();
+  const [email, setEmail] = useState(() => localStorage.getItem(EMAIL_KEY) ?? "");
   const [password, setPassword] = useState("");
+  const [step, setStep] = useState<Step>("email");
+  const [code, setCode] = useState("");
+  const [bot, setBot] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [loading, setLoading] = useState<"telegram" | "email" | "verify" | null>(null);
+  const [resendIn, setResendIn] = useState(0);
+  const codeRef = useRef<HTMLInputElement>(null);
 
-  const handleSubmit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!email.trim() || !password) return;
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const t = setTimeout(() => setResendIn((s) => s - 1), 1000);
+    return () => clearTimeout(t);
+  }, [resendIn]);
 
-    setLoading(true);
+  // Focus the code box when it appears and again once a check finishes
+  // (it is disabled while checking, and a disabled input cannot take focus).
+  useEffect(() => {
+    if (step === "code" && loading === null) codeRef.current?.focus();
+  }, [step, loading]);
+
+  const cleanEmail = email.trim().toLowerCase();
+
+  const sendTelegram = async () => {
+    if (!cleanEmail) return;
+    setLoading("telegram");
     setError(null);
+    setNotice(null);
+    const { status, data } = await telegramAuth({ action: "send", email: cleanEmail });
+    setLoading(null);
+    if (status === 200 && data.sent) {
+      localStorage.setItem(EMAIL_KEY, cleanEmail);
+      setBot(data.bot_username ?? null);
+      setCode("");
+      setStep("code");
+      setResendIn(30);
+      return;
+    }
+    if (data.fallback === "email") {
+      setNotice("Telegram sign-in isn't set up for this account yet. Sign in with your password once, then connect Telegram in Settings.");
+      return;
+    }
+    if (status === 429 && data.retry_in && step === "code") setResendIn(data.retry_in);
+    setError(data.error || "Could not send the code.");
+  };
 
-    const result = await login(email.trim(), password);
-    setLoading(false);
-
-    if (!result.success) {
+  const signInWithPassword = async () => {
+    if (!cleanEmail || !password) return;
+    setLoading("email");
+    setError(null);
+    setNotice(null);
+    const result = await login(cleanEmail, password);
+    setLoading(null);
+    if (result.success) {
+      localStorage.setItem(EMAIL_KEY, cleanEmail);
+    } else {
       setError(result.error || "Invalid email or password");
     }
   };
 
+  const verify = async (value: string) => {
+    setLoading("verify");
+    setError(null);
+    const { status, data } = await telegramAuth({ action: "verify", email: cleanEmail, code: value });
+    if (status === 200 && data.access_token && data.refresh_token) {
+      const ok = await loginWithTokens(data.access_token, data.refresh_token);
+      setLoading(null);
+      if (!ok) setError("Signed in, but the session was rejected. Try again.");
+      return;
+    }
+    setLoading(null);
+    setCode("");
+    setError(data.error || "That code didn't work.");
+  };
+
+  const onCodeChange = (raw: string) => {
+    const digits = raw.replace(/\D/g, "").slice(0, 6);
+    setCode(digits);
+    if (digits.length === 6 && loading !== "verify") void verify(digits);
+  };
+
+  const backToEmail = () => {
+    setStep("email");
+    setCode("");
+    setError(null);
+    setNotice(null);
+  };
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-950 p-4">
+    <div className="app-backdrop flex min-h-screen items-center justify-center p-4">
       <div className="w-full max-w-sm space-y-6">
         <div className="flex flex-col items-center gap-3">
-          <img src="/favicon.svg" alt="Logo" className="h-12 w-12" />
-          <h1 className="text-xl font-semibold text-white">Claude Tracker</h1>
-          <p className="text-xs text-slate-500">
-            Centralized token usage tracking
-          </p>
+          <img src="/favicon.svg" alt="" className="h-12 w-12" />
+          <h1 className="text-xl font-semibold text-white">Claude Telemetry</h1>
+          <p className="text-xs text-slate-500">Centralized token usage tracking</p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-4 rounded-xl border border-white/[0.06] bg-white/[0.02] p-5">
-            <div>
-              <label
-                htmlFor="email"
-                className="mb-1.5 block text-xs font-medium text-slate-400"
+        {step === "email" && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void signInWithPassword();
+            }}
+            className="space-y-4"
+          >
+            <div className="card space-y-4 p-5">
+              <div>
+                <label htmlFor="email" className="mb-1.5 block text-xs font-medium text-slate-400">
+                  Email address
+                </label>
+                <input
+                  id="email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  required
+                  autoFocus={!email}
+                  autoComplete="email"
+                  className="w-full rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2.5 text-sm text-white placeholder-slate-600 outline-none focus:border-sky-500/50"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="password" className="mb-1.5 block text-xs font-medium text-slate-400">
+                  Password
+                </label>
+                <input
+                  id="password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter password"
+                  autoFocus={!!email}
+                  autoComplete="current-password"
+                  className="w-full rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2.5 text-sm text-white placeholder-slate-600 outline-none focus:border-sky-500/50"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading !== null || !cleanEmail || !password}
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-sky-500 py-2.5 text-sm font-medium text-white transition-colors hover:bg-sky-600 disabled:opacity-50"
               >
-                Email address
-              </label>
-              <input
-                id="email"
-                type="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder="you@example.com"
-                autoComplete="email"
-                required
-                autoFocus
-                className="w-full rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2.5 text-sm text-white outline-none placeholder:text-slate-600 focus:border-sky-500/50"
-              />
+                {loading === "email" ? "Signing in..." : "Sign in"}
+              </button>
+
+              <div className="flex items-center gap-3 text-[11px] text-slate-600">
+                <span className="h-px flex-1 bg-white/[0.06]" />
+                or
+                <span className="h-px flex-1 bg-white/[0.06]" />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void sendTelegram()}
+                disabled={loading !== null || !cleanEmail}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/[0.08] py-2.5 text-sm text-slate-300 transition-colors hover:bg-white/[0.04] disabled:opacity-50"
+              >
+                <IconSend size={15} />
+                {loading === "telegram" ? "Sending code..." : "Send code to Telegram"}
+              </button>
             </div>
 
-            <div>
-              <label
-                htmlFor="password"
-                className="mb-1.5 block text-xs font-medium text-slate-400"
-              >
-                Password
-              </label>
+            {notice && (
+              <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-center">
+                <p className="text-xs text-amber-300">{notice}</p>
+              </div>
+            )}
+            {error && (
+              <div role="alert" className="rounded-lg border border-rose-500/20 bg-rose-500/5 p-3 text-center">
+                <p className="text-xs text-rose-400">{error}</p>
+              </div>
+            )}
+          </form>
+        )}
+
+        {step === "code" && (
+          <div className="space-y-4">
+            <div className="card space-y-4 p-5">
+              <div className="text-center">
+                <p className="text-sm font-medium text-white">Check Telegram</p>
+                <p className="mt-1 text-xs text-slate-400">
+                  {bot ? (
+                    <>
+                      <span className="font-medium text-slate-300">@{bot}</span> sent you a 6-digit code.
+                    </>
+                  ) : (
+                    "Your bot sent you a 6-digit code."
+                  )}{" "}
+                  It is valid for 5 minutes.
+                </p>
+              </div>
+
               <input
-                id="password"
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder="Enter password"
-                autoComplete="current-password"
-                required
-                className="w-full rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2.5 text-sm text-white outline-none placeholder:text-slate-600 focus:border-sky-500/50"
+                ref={codeRef}
+                aria-label="6-digit code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]*"
+                maxLength={6}
+                value={code}
+                onChange={(e) => onCodeChange(e.target.value)}
+                disabled={loading === "verify"}
+                placeholder="000000"
+                className="w-full rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-3 text-center font-mono text-2xl tracking-[0.5em] text-white placeholder-slate-700 outline-none focus:border-sky-500/50 disabled:opacity-60"
               />
+
+              <p className="h-4 text-center text-xs text-slate-500">
+                {loading === "verify" ? "Checking..." : ""}
+              </p>
+
+              <div className="flex items-center justify-between text-xs">
+                <button type="button" onClick={backToEmail} className="text-slate-500 hover:text-slate-300">
+                  Use a different email
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void sendTelegram()}
+                  disabled={resendIn > 0 || loading !== null}
+                  className="text-sky-400 hover:text-sky-300 disabled:text-slate-600"
+                >
+                  {resendIn > 0 ? `Resend in ${resendIn}s` : "Send a new code"}
+                </button>
+              </div>
             </div>
 
-            <button
-              type="submit"
-              disabled={loading || !email.trim() || !password}
-              className="w-full rounded-lg bg-sky-500 py-2.5 text-sm font-medium text-white transition-colors hover:bg-sky-600 disabled:opacity-50"
-            >
-              {loading ? "Signing in..." : "Sign In"}
-            </button>
+            {error && (
+              <div role="alert" className="rounded-lg border border-rose-500/20 bg-rose-500/5 p-3 text-center">
+                <p className="text-xs text-rose-400">{error}</p>
+              </div>
+            )}
           </div>
+        )}
 
-          {error && (
-            <div className="rounded-lg border border-rose-500/20 bg-rose-500/5 p-3 text-center">
-              <p className="text-xs text-rose-400">{error}</p>
-            </div>
-          )}
-        </form>
       </div>
     </div>
   );

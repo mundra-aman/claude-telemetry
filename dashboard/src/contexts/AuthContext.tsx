@@ -25,6 +25,8 @@ interface AuthContextValue {
     password: string,
   ) => Promise<{ success: boolean; error?: string }>;
   clearRecovery: () => void;
+  /** Sign in with a session obtained elsewhere (Telegram code). */
+  loginWithTokens: (accessToken: string, refreshToken: string) => Promise<boolean>;
   logout: () => void;
   token: string | null;
 }
@@ -37,6 +39,7 @@ const AuthContext = createContext<AuthContextValue>({
   login: async () => ({ success: false }),
   resetPassword: async () => ({ success: false }),
   clearRecovery: () => {},
+  loginWithTokens: async () => false,
   logout: () => {},
   token: null,
 });
@@ -202,6 +205,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setRecoveryToken(null);
   }, []);
 
+  const loginWithTokens = useCallback(
+    async (accessToken: string, refreshToken: string) => {
+      localStorage.setItem(REFRESH_KEY, refreshToken);
+      return validateToken(accessToken);
+    },
+    [validateToken],
+  );
+
   const logout = useCallback(() => {
     setUser(null);
     setToken(null);
@@ -224,6 +235,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         login,
         resetPassword,
         clearRecovery,
+        loginWithTokens,
         logout,
         token,
       }}
