@@ -1,62 +1,23 @@
-interface Env {
-  SUPABASE_URL: string;
-  SUPABASE_SERVICE_KEY: string;
-}
+import { json, sb, type SbEnv } from "../_shared/supabase.js";
 
-export const onRequestDelete: PagesFunction<Env> = async (context) => {
-  const url = new URL(context.request.url);
-  const id = url.searchParams.get("id");
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-  if (!id) {
-    return new Response(
-      JSON.stringify({ error: "id query parameter is required" }),
-      { status: 400, headers: { "Content-Type": "application/json" } },
-    );
-  }
+export const onRequestDelete: PagesFunction<SbEnv> = async ({ request, env }) => {
+  const id = new URL(request.url).searchParams.get("id");
+  if (!id || !UUID.test(id)) return json({ error: "Invalid machine ID." }, 400);
 
-  // Fetch machine name before deleting (for response)
-  const getResponse = await fetch(
-    `${context.env.SUPABASE_URL}/rest/v1/machines?id=eq.${id}&select=name`,
-    {
-      headers: {
-        apikey: context.env.SUPABASE_SERVICE_KEY,
-        Authorization: `Bearer ${context.env.SUPABASE_SERVICE_KEY}`,
-      },
-    },
-  );
-
-  const machines = (await getResponse.json()) as Array<{ name: string }>;
-  if (!machines.length) {
-    return new Response(
-      JSON.stringify({ error: "Machine not found" }),
-      { status: 404, headers: { "Content-Type": "application/json" } },
-    );
-  }
-
-  const machineName = machines[0].name;
-
-  // Delete machine — ON DELETE CASCADE handles all related data
-  const deleteResponse = await fetch(
-    `${context.env.SUPABASE_URL}/rest/v1/machines?id=eq.${id}`,
-    {
+  const failure = () => json({ error: "Could not delete this machine. Try again." }, 502);
+  try {
+    const response = await sb(env, `machines?id=eq.${id}&select=name`, {
       method: "DELETE",
-      headers: {
-        apikey: context.env.SUPABASE_SERVICE_KEY,
-        Authorization: `Bearer ${context.env.SUPABASE_SERVICE_KEY}`,
-      },
-    },
-  );
+      headers: { Prefer: "return=representation" },
+    });
+    if (!response.ok) return failure();
 
-  if (!deleteResponse.ok) {
-    const err = await deleteResponse.text();
-    return new Response(
-      JSON.stringify({ error: `Failed to delete machine: ${err}` }),
-      { status: 500, headers: { "Content-Type": "application/json" } },
-    );
+    const removed = (await response.json()) as { name: string }[];
+    if (!removed.length) return json({ error: "This machine is no longer registered." }, 404);
+    return json({ success: true, deleted: removed[0].name });
+  } catch {
+    return failure();
   }
-
-  return new Response(
-    JSON.stringify({ success: true, deleted: machineName }),
-    { headers: { "Content-Type": "application/json" } },
-  );
 };

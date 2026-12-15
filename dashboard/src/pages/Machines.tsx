@@ -28,7 +28,6 @@ export function Machines() {
   const dateRange = useMemo(() => rangeToDate(range), [range]);
   const { machines, loading, error } = useUsageData(dateRange);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
-  const [, setRefresh] = useState(0);
 
   // last_sync_at (TIMESTAMPTZ) + sync interval from the machines table. Since
   // migration 007 get_machine_summary returns them too; this keeps older
@@ -62,14 +61,9 @@ export function Machines() {
 
   const handleDelete = useCallback(async () => {
     if (!deleteTarget) return;
-    try {
-      await deleteMachine(deleteTarget.id);
-      setDeleteTarget(null);
-      setRefresh((n) => n + 1);
-      window.location.reload();
-    } catch {
-      // Error handled by api.ts
-    }
+    await deleteMachine(deleteTarget.id);
+    setDeleteTarget(null);
+    window.location.reload();
   }, [deleteTarget]);
 
   return (

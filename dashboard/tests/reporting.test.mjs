@@ -87,3 +87,33 @@ for (const { status, marker, expected } of [
   if (!response.ok) assert.ok(!(await response.text()).includes("test-only"));
 }
 console.log("Hub dashboard registration guard passed.");
+
+const deleteBuild = await build({
+  entryPoints: [fileURLToPath(new URL("../functions/api/delete-machine.ts", import.meta.url))],
+  bundle: true, format: "esm", platform: "neutral", write: false,
+});
+const removal = await import(`data:text/javascript;base64,${Buffer.from(deleteBuild.outputFiles[0].text).toString("base64")}`);
+const machineId = "e1b8e9a9-c811-4712-a85d-64c171af50b0";
+for (const { id, upstream, expected, message } of [
+  { id: "invalid", upstream: null, expected: 400, message: "Invalid machine ID." },
+  { id: machineId, upstream: Response.json([{ name: "Fixture" }]), expected: 200 },
+  { id: machineId, upstream: Response.json([]), expected: 404, message: "This machine is no longer registered." },
+  { id: machineId, upstream: Response.json({ message: "database detail" }, { status: 500 }), expected: 502, message: "Could not delete this machine. Try again." },
+]) {
+  let calls = 0;
+  globalThis.fetch = async (url, init) => {
+    calls++;
+    assert.equal(init.method, "DELETE");
+    assert.equal(new URL(url).searchParams.get("id"), `eq.${machineId}`);
+    assert.equal(init.headers.Prefer, "return=representation");
+    return upstream;
+  };
+  const response = await removal.onRequestDelete({
+    env: { SUPABASE_URL: "https://fixture.invalid", SUPABASE_SERVICE_KEY: "test-only" },
+    request: new Request(`https://dashboard.invalid/api/delete-machine?id=${id}`, { method: "DELETE" }),
+  });
+  assert.equal(calls, upstream ? 1 : 0);
+  assert.equal(response.status, expected);
+  assert.deepEqual(await response.json(), message ? { error: message } : { success: true, deleted: "Fixture" });
+}
+console.log("Machine deletion API passed.");
