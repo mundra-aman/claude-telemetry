@@ -6,7 +6,7 @@
 // A reading only describes its own window: once that window resets, it no longer
 // says anything about now.
 
-import { parseSubscription, type Subscription } from "./subscription";
+import { parseSubscription, type Subscription } from "./subscription.js";
 
 const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
