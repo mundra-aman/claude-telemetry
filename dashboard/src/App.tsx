@@ -17,6 +17,7 @@ import { Models } from "./pages/Models";
 import { Machines } from "./pages/Machines";
 import { Deploy } from "./pages/Deploy";
 import { Sessions } from "./pages/Sessions";
+import { TelemetryMetrics } from "./pages/TelemetryMetrics";
 import { Insights } from "./pages/Insights";
 import { Limits } from "./pages/Limits";
 import { Settings } from "./pages/Settings";
@@ -33,6 +34,8 @@ const PAGE_TITLES: Record<string, string> = {
   deploy: "Deploy Agent",
   sessions: "Sessions",
   insights: "Insights",
+  efficiency: "Efficiency",
+  "sync-health": "Sync Health",
   settings: "Settings",
 };
 
@@ -54,6 +57,10 @@ function PageRouter({ page }: { page: string }) {
       return <Deploy />;
     case "sessions":
       return <Sessions />;
+    case "efficiency":
+      return <TelemetryMetrics view="efficiency" />;
+    case "sync-health":
+      return <TelemetryMetrics view="sync" />;
     case "insights":
       return <Insights />;
     case "settings":

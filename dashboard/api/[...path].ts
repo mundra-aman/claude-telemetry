@@ -27,6 +27,7 @@ import * as rateLimits from "../functions/api/rate-limits.js";
 import * as retention from "../functions/api/retention.js";
 import * as sessions from "../functions/api/sessions.js";
 import * as statsExtra from "../functions/api/stats-extra.js";
+import * as telemetryMetrics from "../functions/api/telemetry-metrics.js";
 import * as telegram from "../functions/api/telegram.js";
 import * as telegramWebhook from "../functions/api/telegram-webhook.js";
 import * as usageSummary from "../functions/api/usage-summary.js";
@@ -72,6 +73,7 @@ const routes: Record<string, RouteModule> = {
   retention,
   sessions,
   "stats-extra": statsExtra,
+  "telemetry-metrics": telemetryMetrics,
   telegram,
   "telegram-webhook": telegramWebhook,
   "usage-summary": usageSummary,

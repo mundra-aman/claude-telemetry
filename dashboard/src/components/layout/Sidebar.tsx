@@ -1,6 +1,8 @@
 import type { ComponentType } from "react";
 import { summarize, useVersions } from "../../hooks/useVersions";
 import {
+  IconServer,
+  IconTrend,
   IconBulb,
   IconCalendar,
   IconChip,
@@ -33,6 +35,7 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
       { id: "projects", label: "Projects", icon: IconFolder },
       { id: "models", label: "Models", icon: IconChip },
       { id: "sessions", label: "Sessions", icon: IconList },
+      { id: "efficiency", label: "Efficiency", icon: IconTrend },
       { id: "insights", label: "Insights", icon: IconBulb },
     ],
   },
@@ -40,6 +43,7 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
     label: "Fleet",
     items: [
       { id: "machines", label: "Machines", icon: IconMonitor },
+      { id: "sync-health", label: "Sync Health", icon: IconServer },
       { id: "deploy", label: "Deploy", icon: IconRocket },
     ],
   },
