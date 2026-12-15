@@ -82,10 +82,16 @@ globalThis.fetch = async (input, init = {}) => {
   }
   if (url.hostname === `${REF}.supabase.co` && url.pathname.startsWith("/rest/v1/")) {
     assert.equal(init.headers?.apikey, "service-key");
-    if (url.pathname === "/rest/v1/rpc/get_machine_model_summary") {
-      assert.equal(url.searchParams.get("select"), "opus_cost");
+    const rpcMarkers = {
+      "/rest/v1/rpc/get_machine_model_summary": ["get_machine_model_summary", "opus_cost"],
+      "/rest/v1/rpc/get_machine_family_summary": ["get_machine_family_summary", "fable_cost"],
+    };
+    const marker = rpcMarkers[url.pathname];
+    if (marker) {
+      const [rpc, column] = marker;
+      assert.equal(url.searchParams.get("select"), column);
       assert.equal(url.searchParams.get("limit"), "0");
-      const r = await psqlStdin(db, "select opus_cost from public.get_machine_model_summary() limit 0");
+      const r = await psqlStdin(db, `select ${column} from public.${rpc}() limit 0`);
       return r.ok ? json([]) : json({ code: "PGRST202" }, 404);
     }
     const table = url.pathname.slice(9);
@@ -172,7 +178,9 @@ check("machine model summary: inclusive date, independent machine totals, inacti
       ('A', '2026-12-08', 'claude-opus-4-8', 10),
       ('A', '2026-12-08', 'claude-3-5-haiku-20241022', 3),
       ('A', '2026-12-08', 'claude-fable-5', 2),
+      ('A', '2026-12-08', 'claude-future-5', 1),
       ('A', '2026-12-09', 'claude-opus-4-8', 100),
+      ('A', '2026-12-09', 'claude-fable-5', 80),
       ('B', '2026-12-08', 'claude-sonnet-4-6', 5),
       ('D', '2026-12-08', 'claude-opus-4-8', 7)
     ) v(machine, day, model, cost) JOIN machines m ON m.name = v.machine;
@@ -184,8 +192,19 @@ check("machine model summary: inclusive date, independent machine totals, inacti
     FROM public.get_machine_model_summary('2026-12-08', '2026-12-08')
     ORDER BY machine_name;
   `);
-  return actual.replaceAll("\r\n", "\n") === "A|1|15|10|0|3|2\nB|1|5|0|5|0|0\nC|0|0|0|0|0|0";
+  return actual.replaceAll("\r\n", "\n") === "A|1|16|10|0|3|3\nB|1|5|0|5|0|0\nC|0|0|0|0|0|0";
 })());
+check("Fable splits from Other without changing the old cost fields", await (async () => {
+  const actual = await q(db, `
+    SELECT machine_name, total_cost::int, other_cost::int, fable_cost::int, remaining_cost::int
+    FROM public.get_machine_family_summary('2026-12-08', '2026-12-08') ORDER BY machine_name
+  `);
+  return actual.replaceAll("\r\n", "\n") === "A|16|3|2|1\nB|5|0|0|0\nC|0|0|0|0";
+})());
+check("Fable summary: server role only",
+  (await q(db, `SELECT has_function_privilege('service_role', 'public.get_machine_family_summary(date,date)', 'execute')
+    AND NOT has_function_privilege('authenticated', 'public.get_machine_family_summary(date,date)', 'execute')
+    AND NOT has_function_privilege('anon', 'public.get_machine_family_summary(date,date)', 'execute')`)) === "t");
 check("machine model costs: server role only",
   (await q(db, `SELECT has_function_privilege('service_role', 'public.get_machine_model_summary(date,date)', 'execute')
     AND NOT has_function_privilege('authenticated', 'public.get_machine_model_summary(date,date)', 'execute')

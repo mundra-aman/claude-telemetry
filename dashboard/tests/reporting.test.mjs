@@ -27,25 +27,28 @@ console.log("Date filters passed.");
 
 const { onRequestGet } = await loadTypeScript("../functions/api/machine-summary.ts");
 const machine = { machine_id: "fixture", total_cost: 10 };
-for (const { upstream, expected, fallback } of [
-  { upstream: Response.json([{ ...machine, opus_cost: 10 }]), expected: [{ ...machine, opus_cost: 10 }], fallback: false },
-  { upstream: Response.json({ code: "PGRST202" }, { status: 404 }), expected: [machine], fallback: true },
-  { upstream: Response.json({ code: "error" }, { status: 500 }), expected: { code: "error" }, fallback: false },
+const split = { ...machine, opus_cost: 6, other_cost: 4 };
+const withFable = { ...split, fable_cost: 3, remaining_cost: 1 };
+const summaryRpcs = ["get_machine_family_summary", "get_machine_model_summary", "get_machine_summary"];
+for (const { missing, expected, status } of [
+  { missing: 0, expected: [withFable], status: 200 },
+  { missing: 1, expected: [split], status: 200 },
+  { missing: 2, expected: [machine], status: 200 },
+  { missing: 0, expected: { code: "error" }, status: 500 },
 ]) {
   const calls = [];
   globalThis.fetch = async (url, init) => {
     assert.deepEqual(JSON.parse(init.body), { p_start_date: "2026-12-08", p_end_date: "2026-12-08" });
     calls.push(new URL(url).pathname);
-    return calls.length === 1 ? upstream : Response.json([machine]);
+    if (calls.length <= missing) return Response.json({ code: "PGRST202" }, { status: 404 });
+    return Response.json(expected, { status });
   };
   const response = await onRequestGet({
     env: { SUPABASE_URL: "https://fixture.invalid", SUPABASE_SERVICE_KEY: "fixture" },
     request: new Request("https://dashboard.invalid/api/machine-summary?start_date=2026-12-08&end_date=2026-12-08"),
   });
-  assert.deepEqual(calls, fallback
-    ? ["/rest/v1/rpc/get_machine_model_summary", "/rest/v1/rpc/get_machine_summary"]
-    : ["/rest/v1/rpc/get_machine_model_summary"]);
-  assert.equal(response.status, fallback ? 200 : upstream.status);
+  assert.deepEqual(calls, summaryRpcs.slice(0, missing + 1).map((rpc) => `/rest/v1/rpc/${rpc}`));
+  assert.equal(response.status, status);
   assert.deepEqual(await response.json(), expected);
 }
 console.log("Machine summary API passed.");

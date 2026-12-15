@@ -40,6 +40,8 @@ export interface MachineSummaryRow {
   sonnet_cost?: number;
   haiku_cost?: number;
   other_cost?: number;
+  fable_cost?: number;
+  remaining_cost?: number;
   total_tokens: number;
   days_active: number;
   last_activity: string;
