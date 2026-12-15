@@ -10,8 +10,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     url.searchParams.get("end_date") ||
     new Date().toISOString().slice(0, 10);
 
-  const response = await fetch(
-    `${context.env.SUPABASE_URL}/rest/v1/rpc/get_machine_summary`,
+  const fetchSummary = (rpc: "get_machine_model_summary" | "get_machine_summary") => fetch(
+    `${context.env.SUPABASE_URL}/rest/v1/rpc/${rpc}`,
     {
       method: "POST",
       headers: {
@@ -26,7 +26,12 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     },
   );
 
-  const data = await response.json();
+  let response = await fetchSummary("get_machine_model_summary");
+  let data = await response.json();
+  if (response.status === 404 && data && typeof data === "object" && "code" in data && data.code === "PGRST202") {
+    response = await fetchSummary("get_machine_summary");
+    data = await response.json();
+  }
   return new Response(JSON.stringify(data), {
     status: response.status,
     headers: { "Content-Type": "application/json" },

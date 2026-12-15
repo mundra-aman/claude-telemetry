@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from "react";
 import { useUsageData } from "../hooks/useUsageData";
 import { useMachineFilter } from "../hooks/useMachineFilter";
 import { fetchStatsExtra } from "../lib/api";
-import { rangeToDate, groupByWeek, getISOWeekStart, getISOWeekLabel } from "../lib/dateUtils";
+import { rangeToDate, groupByWeek, getISOWeekStart, getISOWeekLabel, type DateFilter } from "../lib/dateUtils";
 import { useModelUsage } from "../hooks/useModelUsage";
 import { byFamily, familyCostByDate, familyCostByWeek } from "../lib/models";
 import { ChartTooltip, AXIS_TICK, GRID_STROKE } from "../components/charts/chartTheme";
@@ -24,7 +24,7 @@ import {
 } from "recharts";
 
 export function Daily() {
-  const [range, setRange] = useState("30d");
+  const [range, setRange] = useState<DateFilter>("30d");
   const [view, setView] = useState<"daily" | "weekly">("daily");
   const dateRange = useMemo(() => rangeToDate(range), [range]);
   const { summary, loading } = useUsageData(dateRange);
@@ -91,9 +91,9 @@ export function Daily() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-semibold">Usage</h2>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center rounded-lg border border-white/[0.06] bg-white/[0.02] p-1">
             {(["daily", "weekly"] as const).map((v) => (
               <button
@@ -202,7 +202,7 @@ export function Daily() {
 
         {/* Hour heatmap */}
         <div className="card p-4">
-          <h3 className="mb-3 text-sm font-medium">Activity by Hour</h3>
+          <h3 className="mb-3 text-sm font-medium">Activity by Hour (All Time)</h3>
           {heatmapData.length > 0 ? (
             <div className="grid grid-cols-6 gap-1">
               {heatmapData.map((d) => {

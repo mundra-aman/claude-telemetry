@@ -82,6 +82,12 @@ globalThis.fetch = async (input, init = {}) => {
   }
   if (url.hostname === `${REF}.supabase.co` && url.pathname.startsWith("/rest/v1/")) {
     assert.equal(init.headers?.apikey, "service-key");
+    if (url.pathname === "/rest/v1/rpc/get_machine_model_summary") {
+      assert.equal(url.searchParams.get("select"), "opus_cost");
+      assert.equal(url.searchParams.get("limit"), "0");
+      const r = await psqlStdin(db, "select opus_cost from public.get_machine_model_summary() limit 0");
+      return r.ok ? json([]) : json({ code: "PGRST202" }, 404);
+    }
     const table = url.pathname.slice(9);
     assert.match(table, /^[a-z_]+$/);
     const cols = url.searchParams.get("select");
@@ -123,6 +129,8 @@ const post = async (body, { jwt = "jwt-me", type = "application/json" } = {}) =>
 const versions = async () => (await q(db, "select coalesce(string_agg(version || ':' || applied_by, ',' order by version), '') from schema_migrations")).split(",").filter(Boolean);
 const exists = async (sql) => (await q(db, `select (${sql}) is not null`)) === "t";
 const latest = MIGRATIONS.at(-1).version;
+const after = (version) => MIGRATIONS.filter((m) => m.version > version).map((m) => m.version);
+const versionsAfter005 = MIGRATIONS.map(({ version }) => `${version}:${version <= 5 ? "found" : "dashboard"}`).join();
 
 // === A. Empty database: everything from 001
 db = "migtest_a"; await freshDb(db);
@@ -154,6 +162,34 @@ check("agent_updates: one open request per machine and version, versions must lo
 check("schema_migrations: row level security on, no access for anon/authenticated",
   (await q(db, "select relrowsecurity from pg_class where relname='schema_migrations'")) === "t" &&
   (await q(db, "select has_table_privilege('anon','public.schema_migrations','select') or has_table_privilege('authenticated','public.schema_migrations','select')")) === "f");
+check("machine model summary: inclusive date, independent machine totals, inactive excluded", await (async () => {
+  const inserted = await psqlStdin(db, `
+    INSERT INTO machines (name, api_key, is_active)
+    VALUES ('A', 'split-a', true), ('B', 'split-b', true), ('C', 'split-c', true), ('D', 'split-d', false);
+    INSERT INTO daily_usage (machine_id, date, project, model, cost_usd)
+    SELECT m.id, v.day::date, 'fixture', v.model, v.cost
+    FROM (VALUES
+      ('A', '2026-12-08', 'claude-opus-4-8', 10),
+      ('A', '2026-12-08', 'claude-3-5-haiku-20241022', 3),
+      ('A', '2026-12-08', 'claude-fable-5', 2),
+      ('A', '2026-12-09', 'claude-opus-4-8', 100),
+      ('B', '2026-12-08', 'claude-sonnet-4-6', 5),
+      ('D', '2026-12-08', 'claude-opus-4-8', 7)
+    ) v(machine, day, model, cost) JOIN machines m ON m.name = v.machine;
+  `);
+  assert.ok(inserted.ok, inserted.err);
+  const actual = await q(db, `
+    SELECT machine_name, days_active, total_cost::int, opus_cost::int,
+        sonnet_cost::int, haiku_cost::int, other_cost::int
+    FROM public.get_machine_model_summary('2026-12-08', '2026-12-08')
+    ORDER BY machine_name;
+  `);
+  return actual.replaceAll("\r\n", "\n") === "A|1|15|10|0|3|2\nB|1|5|0|5|0|0\nC|0|0|0|0|0|0";
+})());
+check("machine model costs: server role only",
+  (await q(db, `SELECT has_function_privilege('service_role', 'public.get_machine_model_summary(date,date)', 'execute')
+    AND NOT has_function_privilege('authenticated', 'public.get_machine_model_summary(date,date)', 'execute')
+    AND NOT has_function_privilege('anon', 'public.get_machine_model_summary(date,date)', 'execute')`)) === "t");
 s = await get();
 check("then: up to date", s.data.current === latest && s.data.pending.length === 0 && s.data.tracked === true);
 mgmtCalls = [];
@@ -163,11 +199,11 @@ check("running it again changes nothing", r.status === 200 && r.data.applied.len
 // === B. A v0.3 database (001-005 run by hand)
 db = "migtest_b"; await freshDb(db, 5);
 s = await get();
-check("hand-updated database: found by its tables (005)", s.data.current === 5 && s.data.tracked === false && s.data.pending.map((m) => m.version).join() === "6,7,8,9");
+check("hand-updated database: found by its tables (005)", s.data.current === 5 && s.data.tracked === false && s.data.pending.map((m) => m.version).join() === after(5).join());
 r = await post({ token: TOKEN });
-check("applies 006-009", r.status === 200 && r.data.applied.map((m) => m.version).join() === "6,7,8,9");
+check("applies all migrations after 005", r.status === 200 && r.data.applied.map((m) => m.version).join() === after(5).join());
 v = await versions();
-check("earlier ones recorded as found", v.join() === "1:found,2:found,3:found,4:found,5:found,6:dashboard,7:dashboard,8:dashboard,9:dashboard");
+check("earlier ones recorded as found", v.join() === versionsAfter005);
 
 // === C. A failing migration leaves nothing behind and stops
 db = "migtest_c"; await freshDb(db, 5);
@@ -177,18 +213,18 @@ check("stops at the failure and says why", r.status === 422 && r.data.applied.ma
   r.data.failed?.version === 7 && /division by zero/.test(r.data.failed.error));
 check("the failed migration left nothing behind", !(await exists("to_regclass('public.retention_settings')")) &&
   (await q(db, "select max(version) from schema_migrations")) === "6");
-check("008 and 009 were not attempted", !(await versions()).some((x) => /^[89]:/.test(x)));
+check("later migrations were not attempted", !(await versions()).some((x) => Number(x.split(":")[0]) > 7));
 mutate = (sql) => sql;
 r = await post({ token: TOKEN });
-check("after the fix, it continues from 007", r.status === 200 && r.data.applied.map((m) => m.version).join() === "7,8,9");
+check("after the fix, it continues from 007", r.status === 200 && r.data.applied.map((m) => m.version).join() === after(6).join());
 
 // === D. Two updates at the same time
 db = "migtest_d"; await freshDb(db, 5);
 const [r1, r2] = await Promise.all([post({ token: TOKEN }), post({ token: TOKEN })]);
-const done = [...r1.data.applied, ...r2.data.applied].map((m) => m.version).sort().join();
-check("two at once: each migration applied exactly once", !r1.data.failed && !r2.data.failed && done === "6,7,8,9" &&
-  [...r1.data.skipped, ...r2.data.skipped].every((m) => [6, 7, 8, 9].includes(m.version)));
-check("... and recorded once", (await versions()).join() === "1:found,2:found,3:found,4:found,5:found,6:dashboard,7:dashboard,8:dashboard,9:dashboard");
+const done = [...r1.data.applied, ...r2.data.applied].map((m) => m.version).sort((a, b) => a - b).join();
+check("two at once: each migration applied exactly once", !r1.data.failed && !r2.data.failed && done === after(5).join() &&
+  [...r1.data.skipped, ...r2.data.skipped].every((m) => after(5).includes(m.version)));
+check("... and recorded once", (await versions()).join() === versionsAfter005);
 
 // === E. Safety
 db = "migtest_e"; await freshDb(db, 5);

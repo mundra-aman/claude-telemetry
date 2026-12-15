@@ -1,7 +1,8 @@
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { useUsageData } from "../hooks/useUsageData";
 import { deleteMachine, fetchMachines } from "../lib/api";
-import { rangeToDate, formatTokens } from "../lib/dateUtils";
+import { rangeToDate, formatTokens, type DateFilter } from "../lib/dateUtils";
+import { familyColor } from "../lib/models";
 import { getStatusDisplay, formatDateTime, formatRelative } from "../lib/machineStatus";
 import { DateRangePicker } from "../components/filters/DateRangePicker";
 import { ConfirmDeleteModal } from "../components/ConfirmDeleteModal";
@@ -11,15 +12,22 @@ import {
   XAxis,
   YAxis,
   CartesianGrid,
+  Legend,
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
 
+const MODEL_COSTS = [
+  { key: "opus_cost", name: "Opus", color: familyColor("opus") },
+  { key: "sonnet_cost", name: "Sonnet", color: familyColor("sonnet") },
+  { key: "haiku_cost", name: "Haiku", color: familyColor("haiku") },
+  { key: "other_cost", name: "Other", color: "#94a3b8" },
+] as const;
 
 export function Machines() {
-  const [range, setRange] = useState("30d");
+  const [range, setRange] = useState<DateFilter>("30d");
   const dateRange = useMemo(() => rangeToDate(range), [range]);
-  const { machines, loading } = useUsageData(dateRange);
+  const { machines, loading, error } = useUsageData(dateRange);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
   const [, setRefresh] = useState(0);
 
@@ -40,6 +48,10 @@ export function Machines() {
   }, []);
 
   const totalCost = machines.reduce((s, m) => s + m.total_cost, 0);
+  const hasModelSplit = machines.every((m) => MODEL_COSTS.every(({ key }) => m[key] != null));
+  const chartModels = MODEL_COSTS.filter(({ key }) =>
+    key !== "other_cost" || machines.some((m) => Number(m[key]) !== 0),
+  );
 
   const handleDelete = useCallback(async () => {
     if (!deleteTarget) return;
@@ -55,14 +67,14 @@ export function Machines() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold">Machines</h2>
           <p className="text-xs text-slate-500">
             {machines.length} machine{machines.length !== 1 ? "s" : ""} registered
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <DateRangePicker value={range} onChange={setRange} />
           <a
             href="#deploy"
@@ -79,12 +91,20 @@ export function Machines() {
           Loading...
         </div>
       )}
+      {error && (
+        <p role="alert" className="rounded-lg border border-rose-500/20 p-3 text-sm text-rose-300">
+          Could not load machine usage for these dates.
+        </p>
+      )}
 
       {/* Comparison chart */}
-      {machines.length > 0 && (
+      {!loading && !error && machines.length > 0 && (
         <div className="card p-4">
           <h3 className="mb-4 text-sm font-medium">Cost by Machine</h3>
-          <ResponsiveContainer width="100%" height={200}>
+          {!hasModelSplit && (
+            <p className="mb-3 text-xs text-slate-400">Update the database in Settings to see the model split.</p>
+          )}
+          <ResponsiveContainer width="100%" height={Math.max(200, machines.length * 28 + 56)}>
             <BarChart
               data={machines}
               layout="vertical"
@@ -103,7 +123,7 @@ export function Machines() {
                 width={120}
               />
               <Tooltip
-                formatter={(value: number) => [`$${value.toFixed(2)}`, "Cost"]}
+                formatter={(value: number, name: string) => [`$${Number(value).toFixed(2)}`, name]}
                 contentStyle={{
                   backgroundColor: "#0f172a",
                   border: "1px solid rgb(51,65,85)",
@@ -111,7 +131,12 @@ export function Machines() {
                   fontSize: 12,
                 }}
               />
-              <Bar dataKey="total_cost" fill="#8b5cf6" radius={[0, 4, 4, 0]} />
+              {hasModelSplit && <Legend />}
+              {hasModelSplit
+                ? chartModels.map(({ key, name, color }) => (
+                    <Bar key={key} dataKey={key} name={name} fill={color} stackId="cost" />
+                  ))
+                : <Bar dataKey="total_cost" name="Cost" fill="#8b5cf6" radius={[0, 4, 4, 0]} />}
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -119,7 +144,7 @@ export function Machines() {
 
       {/* Machine cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {machines.map((m) => {
+        {!loading && !error && machines.map((m) => {
           const sync = syncMap.get(m.machine_id);
           const lastSyncAt = sync?.at ?? m.last_sync_at ?? null;
           const badge = getStatusDisplay(lastSyncAt, undefined, sync?.interval ?? m.sync_interval_minutes);
@@ -170,6 +195,19 @@ export function Machines() {
                   </p>
                 </div>
               </div>
+              {hasModelSplit && (
+                <dl className="grid grid-cols-2 gap-2 border-t border-white/10 pt-3 text-xs">
+                  {chartModels.map(({ key, name, color }) => (
+                    <div key={key} className="flex items-center justify-between gap-1">
+                      <dt className="flex items-center gap-1.5 text-slate-400">
+                        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
+                        {name}
+                      </dt>
+                      <dd className="font-mono">${Number(m[key]).toFixed(2)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
               <button
                 onClick={() => setDeleteTarget({ id: m.machine_id, name: m.machine_name })}
                 className="w-full rounded-lg border border-rose-500/20 py-1.5 text-[10px] font-medium text-rose-400 transition-colors hover:bg-rose-500/10"
@@ -181,7 +219,7 @@ export function Machines() {
         })}
       </div>
 
-      {machines.length === 0 && !loading && (
+      {machines.length === 0 && !loading && !error && (
         <div className="card p-8 text-center">
           <p className="text-sm text-slate-400">No machines registered yet</p>
           <p className="mt-1 text-xs text-slate-600">

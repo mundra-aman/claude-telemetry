@@ -12,14 +12,15 @@ import { usePreferences } from "../hooks/usePreferences";
 import { useMachineFilter } from "../hooks/useMachineFilter";
 import { useLatestRateLimit } from "../hooks/useLatestRateLimit";
 import { PlanLimits } from "../components/PlanLimits";
-import { rangeToDate, formatTokens } from "../lib/dateUtils";
+import { rangeToDate, formatTokens, type DateFilter } from "../lib/dateUtils";
 import { useModelUsage } from "../hooks/useModelUsage";
 import { byFamily, byModel } from "../lib/models";
 import { IconActivity, IconCalendar, IconChip, IconDollar, IconFolder, IconLayers, IconPiggy } from "../components/icons";
 
 export function Overview() {
-  const [range, setRange] = useState("30d");
+  const [range, setRange] = useState<DateFilter>("30d");
   const dateRange = useMemo(() => rangeToDate(range), [range]);
+  const periodDays = (Date.parse(dateRange.end) - Date.parse(dateRange.start)) / 86_400_000 + 1;
   const { summary, projects, machines, loading, error } = useUsageData(dateRange);
   const { prefs } = usePreferences();
   const { machineId } = useMachineFilter();
@@ -52,7 +53,7 @@ export function Overview() {
   return (
     <div className="space-y-6">
       {/* Header row */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold">Usage Overview</h2>
           <p className="text-xs text-slate-500">
@@ -75,7 +76,7 @@ export function Overview() {
         <MetricCard
           label="Total Cost"
           value={`$${totalCost.toFixed(2)}`}
-          sub={`${range} period`}
+          sub={dateRange.start === dateRange.end ? dateRange.start : `${dateRange.start} – ${dateRange.end}`}
           icon={<IconDollar size={14} />}
           accent="sky"
         />
@@ -96,7 +97,7 @@ export function Overview() {
         <MetricCard
           label="Days Active"
           value={String(daysActive)}
-          sub={`of ${range.replace("d", "")} days`}
+          sub={`of ${periodDays} ${periodDays === 1 ? "day" : "days"}`}
           icon={<IconCalendar size={14} />}
           accent="amber"
         />
