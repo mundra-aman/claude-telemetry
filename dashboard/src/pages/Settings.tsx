@@ -178,13 +178,9 @@ export function Settings() {
 
   const handleDelete = useCallback(async () => {
     if (!deleteTarget) return;
-    try {
-      await deleteMachine(deleteTarget.id);
-      setDeleteTarget(null);
-      loadMachines();
-    } catch {
-      // Error handled by api.ts
-    }
+    await deleteMachine(deleteTarget.id);
+    setDeleteTarget(null);
+    loadMachines();
   }, [deleteTarget, loadMachines]);
 
   const [allowedEmails, setAllowedEmails] = useState<string[]>([]);

@@ -205,6 +205,16 @@ check("Fable summary: server role only",
   (await q(db, `SELECT has_function_privilege('service_role', 'public.get_machine_family_summary(date,date)', 'execute')
     AND NOT has_function_privilege('authenticated', 'public.get_machine_family_summary(date,date)', 'execute')
     AND NOT has_function_privilege('anon', 'public.get_machine_family_summary(date,date)', 'execute')`)) === "t");
+check("deleted machines cannot be re-registered by an old agent", await (async () => {
+  const retired = await q(db, "WITH deleted AS (DELETE FROM public.machines WHERE name = 'D' RETURNING id) SELECT id FROM deleted");
+  assert.match(retired, /^[a-f0-9-]{36}$/);
+  assert.equal(await q(db, `SELECT count(*) FROM public.daily_usage WHERE machine_id = '${retired}'`), "0");
+  await assert.rejects(() => q(db, `
+    INSERT INTO public.machines (id, name, api_key) VALUES ('${retired}', 'D', 'split-d')
+    ON CONFLICT (id) DO UPDATE SET name = excluded.name
+  `), /Machine has been deleted/);
+  return (await q(db, "SELECT count(*) FROM public.machines WHERE name = 'A'")) === "1";
+})());
 check("machine model costs: server role only",
   (await q(db, `SELECT has_function_privilege('service_role', 'public.get_machine_model_summary(date,date)', 'execute')
     AND NOT has_function_privilege('authenticated', 'public.get_machine_model_summary(date,date)', 'execute')

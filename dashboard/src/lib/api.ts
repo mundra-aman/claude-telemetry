@@ -218,8 +218,8 @@ export async function deleteMachine(
     handleUnauthorized();
   }
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`API error ${res.status}: ${text}`);
+    const data = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(data?.error || "Could not delete this machine. Try again.");
   }
   return res.json();
 }
