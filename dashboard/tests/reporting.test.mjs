@@ -67,9 +67,10 @@ for (const { status, marker, expected } of [
   globalThis.fetch = async (url) => {
     const pathname = new URL(url).pathname;
     paths.push(pathname);
+    if (pathname === "/auth/v1/user") return Response.json({ id: "fixture", email: "owner@example.com" });
     return pathname.endsWith("/is_hub_telemetry") ? Response.json(marker, { status }) : Response.json([]);
   };
-  const env = { SUPABASE_URL: "https://fixture.invalid", SUPABASE_SERVICE_KEY: "test-only" };
+  const env = { SUPABASE_URL: "https://fixture.invalid", SUPABASE_SERVICE_KEY: "test-only", ALLOWED_EMAILS: "owner@example.com" };
   const get = await deploy.onRequestGet({ env });
   assert.equal(get.status, status === 503 ? 503 : 200);
   if (get.ok) assert.deepEqual(await get.json(), { hub_only: marker === true });
@@ -77,13 +78,13 @@ for (const { status, marker, expected } of [
   const response = await deploy.onRequestPost({
     env,
     request: new Request("https://dashboard.invalid/api/generate-agent-config", {
-      method: "POST", body: JSON.stringify({ name: "fixture" }),
+      method: "POST", headers: { Authorization: "Bearer fixture" }, body: JSON.stringify({ name: "fixture" }),
     }),
   });
   assert.equal(response.status, expected);
   assert.deepEqual(paths, expected === 200
-    ? ["/rest/v1/rpc/is_hub_telemetry", "/rest/v1/machines"]
-    : ["/rest/v1/rpc/is_hub_telemetry"]);
+    ? ["/auth/v1/user", "/rest/v1/rpc/is_hub_telemetry", "/rest/v1/machines"]
+    : ["/auth/v1/user", "/rest/v1/rpc/is_hub_telemetry"]);
   if (!response.ok) assert.ok(!(await response.text()).includes("test-only"));
 }
 console.log("Hub dashboard registration guard passed.");

@@ -100,7 +100,8 @@ globalThis.fetch = async (input, init = {}) => {
     const order = url.searchParams.get("order");
     const limit = Number(url.searchParams.get("limit") ?? 100);
     const orderSql = order ? `order by ${order.replace(".desc", " desc").replace(".asc", " asc")}` : "";
-    const r = await psqlStdin(db, `select coalesce(json_agg(t), '[]') from (select ${cols} from public.${table} ${orderSql} limit ${limit}) t;`, ["-tA"]);
+    const where = url.searchParams.get("key") === "eq.alerts_check" ? "where key='alerts_check'" : "";
+    const r = await psqlStdin(db, `select coalesce(json_agg(t), '[]') from (select ${cols} from public.${table} ${where} ${orderSql} limit ${limit}) t;`, ["-tA"]);
     if (r.ok) return json(JSON.parse(r.out.trim()));
     if (/relation .* does not exist/.test(r.err)) return json({ code: "PGRST205" }, 404);
     if (/column .* does not exist/.test(r.err)) return json({ code: "42703" }, 400);
@@ -168,6 +169,14 @@ check("agent_updates: one open request per machine and version, versions must lo
 check("schema_migrations: row level security on, no access for anon/authenticated",
   (await q(db, "select relrowsecurity from pg_class where relname='schema_migrations'")) === "t" &&
   (await q(db, "select has_table_privilege('anon','public.schema_migrations','select') or has_table_privilege('authenticated','public.schema_migrations','select')")) === "f");
+check("013: telemetry tables use RLS and public clients lack table, sequence and RPC permissions",
+  (await q(db, "select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname=$$public$$ and c.relkind=$$r$$ and not c.relrowsecurity")) === "0" &&
+  (await q(db, "select count(*) from information_schema.role_table_grants where table_schema=$$public$$ and grantee in ($$anon$$,$$authenticated$$,$$PUBLIC$$)")) === "0" &&
+  (await q(db, "select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname=$$public$$ and c.relkind=$$S$$ and (has_sequence_privilege($$anon$$, c.oid, $$usage$$) or has_sequence_privilege($$authenticated$$, c.oid, $$usage$$))")) === "0" &&
+  (await q(db, "select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname=$$public$$ and (has_function_privilege($$anon$$, p.oid, $$execute$$) or has_function_privilege($$authenticated$$, p.oid, $$execute$$))")) === "0");
+check("013: removed public notification and preference write policies and seeded alerts",
+  (await q(db, "select count(*) from pg_policies where schemaname=$$public$$ and policyname in ($$Service can insert notifications$$,$$Users insert own preferences$$,$$Users update own preferences$$)")) === "0" &&
+  (await q(db, "select count(*) from public.app_settings where key='alerts_check' and updated_at='epoch'")) === "1");
 check("machine model summary: inclusive date, independent machine totals, inactive excluded", await (async () => {
   const inserted = await psqlStdin(db, `
     INSERT INTO machines (name, api_key, is_active)
@@ -296,11 +305,62 @@ const dirty = await psqlStdin(db, hubSql);
 check("Hub setup refuses a database that already has machines", !dirty.ok && /requires a clean telemetry database/.test(dirty.err));
 check("aborted Hub setup leaves the old deployment intact", !(await exists("to_regnamespace('hub_telemetry')")));
 
+db = "migtest_collision";
+await freshDb(db, 12);
+assert.ok((await psqlStdin(db, `
+  CREATE TABLE public.schema_migrations(version int primary key);
+  INSERT INTO public.schema_migrations VALUES (12);
+  CREATE TABLE public.app_settings(key text primary key, value jsonb, updated_at timestamptz);
+  INSERT INTO public.app_settings VALUES ('alerts_check','{}',now());
+  GRANT SELECT ON public.app_settings TO anon;
+`)).ok);
+check("013: a same-shaped settings table does not prove notification support", (await get()).data.current === 12);
+const collision = await psqlStdin(db, MIGRATIONS.find((m) => m.version === 13).sql);
+check("013: refuses to take over existing settings",
+  !collision.ok && /already exists/.test(collision.err) &&
+  await q(db, "SELECT has_table_privilege('anon','public.app_settings','select')") === "t");
+await q(db, "DROP TABLE public.app_settings");
+assert.ok((await psqlStdin(db, MIGRATIONS.find((m) => m.version === 13).sql)).ok);
+check("013: detects manual application above recorded 012", (await get()).data.current === 13);
+await q(db, "DELETE FROM public.app_settings WHERE key='alerts_check'");
+check("013: missing alert seed is not marked installed", (await get()).data.current === 12);
+
 db = "migtest_hub";
 await freshDb(db, latest);
 await q(db, "GRANT INSERT, UPDATE ON public.daily_usage, public.machines TO service_role");
 const hub = await psqlStdin(db, hubSql);
 assert.ok(hub.ok, hub.err);
+const shared = await psqlStdin(db, `
+  CREATE TABLE public.unrelated (id serial);
+  GRANT SELECT ON public.unrelated TO authenticated;
+  GRANT USAGE ON public.unrelated_id_seq TO anon;
+  CREATE FUNCTION public.get_usage_summary(text) RETURNS text LANGUAGE sql AS 'SELECT $1';
+  REVOKE EXECUTE ON FUNCTION public.get_usage_summary(text) FROM PUBLIC, service_role;
+  GRANT EXECUTE ON FUNCTION public.get_usage_summary(text) TO anon;
+  ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO anon;
+  GRANT SELECT ON public.daily_usage TO anon;
+  GRANT USAGE ON public.daily_usage_id_seq TO authenticated;
+  UPDATE public.app_settings SET value='{"fixture":1}' WHERE key='alerts_check';
+  ${MIGRATIONS.find((m) => m.version === 13).sql}
+  CREATE TABLE public.later_table (id int);
+`);
+assert.ok(shared.ok, shared.err);
+check("013: preserves unrelated tables, sequences, overloads and default grants", await q(db, `
+  SELECT has_table_privilege('authenticated','public.unrelated','select')
+    AND has_sequence_privilege('anon','public.unrelated_id_seq','usage')
+    AND has_function_privilege('anon','public.get_usage_summary(text)','execute')
+    AND NOT has_function_privilege('service_role','public.get_usage_summary(text)','execute')
+    AND has_table_privilege('anon','public.later_table','select')
+    AND NOT has_table_privilege('anon','public.daily_usage','select')
+    AND NOT has_sequence_privilege('authenticated','public.daily_usage_id_seq','usage')
+    AND (SELECT value='{"fixture":1}'::jsonb FROM public.app_settings WHERE key='alerts_check')
+`) === "t");
+check("013: preserves Hub intake and trigger privileges", await q(db, `
+  SELECT has_function_privilege('anon','public.ingest_hub_usage(text,uuid,jsonb)','execute')
+    AND NOT has_function_privilege('service_role','public.ingest_hub_usage(text,uuid,jsonb)','execute')
+    AND NOT has_function_privilege('service_role','public.remember_deleted_machine()','execute')
+    AND NOT has_function_privilege('service_role','public.reject_deleted_machine()','execute')
+`) === "t");
 check("Hub mode disables the legacy writes", await q(db, `
   SELECT NOT has_table_privilege('service_role', 'public.daily_usage', 'INSERT')
      AND NOT has_table_privilege('service_role', 'public.machines', 'UPDATE')
@@ -321,7 +381,7 @@ check("Hub deduplicates requests and excludes events predating enrollment", awai
 check("Hub upload retries do not add usage again", await sendHub(machineKey, account) === "0");
 check("Hub stores exact microdollar costs and token counters", await q(db, "SELECT sum(cost_usd), sum(total_tokens) FROM public.daily_usage") === "0.000046|38");
 
-for (const name of ["migtest_a", "migtest_b", "migtest_c", "migtest_c2", "migtest_d", "migtest_e", "migtest_hub"]) {
+for (const name of ["migtest_a", "migtest_b", "migtest_c", "migtest_c2", "migtest_d", "migtest_e", "migtest_hub", "migtest_collision"]) {
   await run(PSQL, [...CONN, "-d", "postgres", "-c", `DROP DATABASE IF EXISTS ${name} WITH (FORCE)`]);
 }
 console.log(results.join("\n"));

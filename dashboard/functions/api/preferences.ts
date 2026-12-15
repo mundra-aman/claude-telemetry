@@ -1,4 +1,7 @@
+import { validWebhookUrl } from "../_shared/alertFormat.js";
+
 interface Env {
+  VERCEL_ENV?: string;
   SUPABASE_URL: string;
   SUPABASE_SERVICE_KEY: string;
 }
@@ -77,6 +80,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     theme: "dark",
   };
 
+  if (context.env.VERCEL_ENV && context.env.VERCEL_ENV !== "production") {
+    return Response.json(defaults, { headers: { "Cache-Control": "no-store" } });
+  }
   const insertRes = await fetch(
     `${context.env.SUPABASE_URL}/rest/v1/user_preferences`,
     {
@@ -108,7 +114,20 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
     });
   }
 
-  const body = (await context.request.json()) as Record<string, unknown>;
+  const raw = await context.request.text();
+  let body: Record<string, unknown> | null = null;
+  try {
+    if (raw.length <= 64_000) body = JSON.parse(raw) as Record<string, unknown> | null;
+  } catch {
+    body = null;
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return new Response(JSON.stringify({ error: "Invalid preferences" }), { status: 400, headers: { "Content-Type": "application/json" } });
+  }
+  const notif = body.notifications as { webhook_url?: unknown } | undefined;
+  if (notif && typeof notif === "object" && notif.webhook_url != null && notif.webhook_url !== "" && !validWebhookUrl(notif.webhook_url)) {
+    return new Response(JSON.stringify({ error: "The webhook URL must be a public https:// address." }), { status: 400, headers: { "Content-Type": "application/json" } });
+  }
 
   // Only allow updating known fields
   const allowed = [

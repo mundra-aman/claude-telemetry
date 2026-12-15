@@ -1,24 +1,16 @@
-interface Env {
-  SUPABASE_URL: string;
-  SUPABASE_SERVICE_KEY: string;
-  ALLOWED_EMAILS?: string;
-}
+import { allowedEmails, json, type SbEnv } from "../../_shared/supabase.js";
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
+export const onRequestPost: PagesFunction<SbEnv> = async (context) => {
+  const allowed = allowedEmails(context.env);
+  if (!allowed.length) return json({ error: "Dashboard access is not configured." }, 503);
 
-export const onRequestPost: PagesFunction<Env> = async (context) => {
-  const body = (await context.request.json()) as {
+  const body = (await context.request.json().catch(() => null)) as {
     access_token?: string;
     password?: string;
   };
 
-  const accessToken = body.access_token || "";
-  const password = body.password || "";
+  const accessToken = typeof body?.access_token === "string" ? body.access_token : "";
+  const password = typeof body?.password === "string" ? body.password : "";
 
   if (!accessToken || password.length < 6) {
     return json(
@@ -42,14 +34,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   const user = (await userResponse.json()) as { email?: string };
   const email = user.email?.trim().toLowerCase() || "";
-  const allowedEmails = (context.env.ALLOWED_EMAILS || "")
-    .split(",")
-    .map((allowedEmail) =>
-      allowedEmail.trim().toLowerCase().replace(/["\r\n]/g, ""),
-    )
-    .filter(Boolean);
-
-  if (allowedEmails.length > 0 && !allowedEmails.includes(email)) {
+  if (!allowed.includes(email)) {
     return json({ error: "This email is not authorized." }, 403);
   }
 

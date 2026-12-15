@@ -39,7 +39,7 @@ export function Login() {
   const [bot, setBot] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [loading, setLoading] = useState<"telegram" | "email" | "verify" | null>(null);
+  const [loading, setLoading] = useState<"telegram" | "email" | "link" | "verify" | null>(null);
   const [resendIn, setResendIn] = useState(0);
   const codeRef = useRef<HTMLInputElement>(null);
 
@@ -80,14 +80,15 @@ export function Login() {
     setError(data.error || "Could not send the code.");
   };
 
-  const signInWithPassword = async () => {
-    if (!cleanEmail || !password) return;
-    setLoading("email");
+  const signIn = async (link = false) => {
+    if (loading || !cleanEmail || (!link && !password)) return;
+    setLoading(link ? "link" : "email");
     setError(null);
     setNotice(null);
-    const result = await login(cleanEmail, password);
+    const result = await login(cleanEmail, link ? undefined : password);
     setLoading(null);
     if (result.success) {
+      if (link) setNotice("Check your email for a sign-in link.");
       localStorage.setItem(EMAIL_KEY, cleanEmail);
     } else {
       setError(result.error || "Invalid email or password");
@@ -135,7 +136,7 @@ export function Login() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void signInWithPassword();
+              void signIn();
             }}
             className="space-y-4"
           >
@@ -186,6 +187,15 @@ export function Login() {
                 or
                 <span className="h-px flex-1 bg-white/[0.06]" />
               </div>
+
+              <button
+                type="button"
+                onClick={() => void signIn(true)}
+                disabled={loading !== null || !cleanEmail}
+                className="w-full rounded-lg border border-white/[0.08] py-2.5 text-sm text-slate-300 hover:bg-white/[0.04] disabled:opacity-50"
+              >
+                {loading === "link" ? "Sending link..." : "Email me a sign-in link"}
+              </button>
 
               <button
                 type="button"
