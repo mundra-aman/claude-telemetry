@@ -10,10 +10,15 @@ import { dbStatus } from "../_shared/dbMigrations.js";
 import { latestRelease, releaseMessage, type ReleaseEnv } from "../_shared/releases.js";
 import { json, mayChange, sb, signedInUser, type SbEnv } from "../_shared/supabase.js";
 import { ensureWebhook, tg, type TelegramConfig } from "../_shared/telegramWebhook.js";
+import { rememberDashboardUrl } from "../_shared/appSettings.js";
 
 type Env = SbEnv & ReleaseEnv;
 
-export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
+export const onRequestGet: PagesFunction<Env> = async ({ env, request, waitUntil }) => {
+  // The agents ask this address to run the alert checks (POST /api/agent-check).
+  const remember = rememberDashboardUrl(env, new URL(request.url).origin);
+  if (waitUntil) waitUntil(remember);
+  else await remember;
   const [latest, machines, updates, db] = await Promise.all([
     latestRelease(env),
     loadMachines(env),

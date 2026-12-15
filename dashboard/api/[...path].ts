@@ -1,10 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { onRequest as authenticate } from "../functions/_middleware.js";
+import * as agentCheck from "../functions/api/agent-check.js";
 import * as analyticsComparePeriods from "../functions/api/analytics-compare-periods.js";
 import * as analyticsTrends from "../functions/api/analytics-trends.js";
 import * as authCallback from "../functions/api/auth/callback.js";
 import * as authLogin from "../functions/api/auth/login.js";
+import * as authLogout from "../functions/api/auth/logout.js";
 import * as authMe from "../functions/api/auth/me.js";
 import * as authResetPassword from "../functions/api/auth/reset-password.js";
 import * as authTelegram from "../functions/api/auth/telegram.js";
@@ -21,6 +23,7 @@ import * as generateAgentConfig from "../functions/api/generate-agent-config.js"
 import * as machineSummary from "../functions/api/machine-summary.js";
 import * as machines from "../functions/api/machines.js";
 import * as modelUsage from "../functions/api/model-usage.js";
+import * as notifications from "../functions/api/notifications.js";
 import * as preferences from "../functions/api/preferences.js";
 import * as projectCosts from "../functions/api/project-costs.js";
 import * as rateLimits from "../functions/api/rate-limits.js";
@@ -45,12 +48,14 @@ type CloudflareHandler = (context: {
 type RouteModule = Record<string, unknown>;
 
 const routes: Record<string, RouteModule> = {
+  "agent-check": agentCheck,
   "analytics/compare-periods": analyticsComparePeriods,
   "analytics-compare-periods": analyticsComparePeriods,
   "analytics/trends": analyticsTrends,
   "analytics-trends": analyticsTrends,
   "auth/callback": authCallback,
   "auth/login": authLogin,
+  "auth/logout": authLogout,
   "auth/me": authMe,
   "auth/reset-password": authResetPassword,
   "auth/telegram": authTelegram,
@@ -67,6 +72,7 @@ const routes: Record<string, RouteModule> = {
   "machine-summary": machineSummary,
   machines,
   "model-usage": modelUsage,
+  notifications,
   preferences,
   "project-costs": projectCosts,
   "rate-limits": rateLimits,
@@ -103,6 +109,13 @@ function cronRequest(request: Request, route: string): Request {
 async function dispatch(incomingRequest: Request): Promise<Response> {
   const url = new URL(incomingRequest.url);
   const route = url.pathname.replace(/^\/api\/?/, "").replace(/\/$/, "");
+  // A preview may share the production database. Keep writes and scheduled
+  // work off there while allowing reviewers to sign in and out.
+  if (process.env.VERCEL_ENV === "preview" &&
+      (route === "cron-check-notifications" ||
+       (incomingRequest.method !== "GET" && route !== "auth/login" && route !== "auth/logout"))) {
+    return Response.json({ error: "This preview is read-only." }, { status: 403 });
+  }
   const request = cronRequest(incomingRequest, route);
   const routeModule = routes[route];
   const routeHandler = routeModule?.[handlerName(request.method)] as

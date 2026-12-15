@@ -43,6 +43,7 @@ export const MARKERS: Array<[number, string]> = [
   [10, "rpc/get_machine_model_summary?select=opus_cost&limit=0"],
   [11, "rpc/get_machine_family_summary?select=fable_cost&limit=0"],
   [12, "retired_machine_ids?select=machine_id&limit=0"],
+  [13, "notification_history?select=thread,message_ref,resolve_at,resolved_text,resolved_at&limit=0"],
 ];
 
 // Any constant: serializes updaters on the same database.
@@ -115,7 +116,18 @@ export async function detectVersion(env: DbEnv): Promise<{ version: number; trac
   } else if (trackedRes.status !== 400 && trackedRes.status !== 404) {
     throw new MigrationError(`Could not read the database (HTTP ${trackedRes.status}).`, 502);
   }
-  return { version: Math.max(recorded, ...markers), tracked };
+  const applicable = markers.filter((version) => version !== 13);
+  if (markers.includes(13) && (markers.includes(12) || recorded >= 12) && recorded < 13 &&
+      await present(env, "app_settings?select=key,value,updated_at&limit=0")) {
+    const seed = await rest(env, "app_settings?select=key&key=eq.alerts_check&limit=1");
+    if (seed.ok) {
+      const rows = (await seed.json()) as Array<{ key: string }>;
+      if (rows[0]?.key === "alerts_check") applicable.push(13);
+    } else if (seed.status !== 400 && seed.status !== 404) {
+      throw new MigrationError(`Could not read the database (HTTP ${seed.status}).`, 502);
+    }
+  }
+  return { version: Math.max(recorded, ...applicable), tracked };
 }
 
 export async function dbStatus(env: DbEnv, migrations: Migration[] = MIGRATIONS): Promise<DbStatus> {
