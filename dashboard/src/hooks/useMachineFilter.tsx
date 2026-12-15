@@ -56,7 +56,7 @@ export function MachineFilterProvider({ children }: { children: ReactNode }) {
     const newUrl = params.toString()
       ? `${window.location.pathname}?${params}`
       : window.location.pathname;
-    window.history.replaceState({}, "", newUrl);
+    window.history.replaceState({}, "", newUrl + window.location.hash);
   };
 
   return (

@@ -43,6 +43,7 @@ export const MARKERS: Array<[number, string]> = [
   [10, "rpc/get_machine_model_summary?select=opus_cost&limit=0"],
   [11, "rpc/get_machine_family_summary?select=fable_cost&limit=0"],
   [12, "retired_machine_ids?select=machine_id&limit=0"],
+  [13, "hub_queue_status?select=pending&limit=0"],
 ];
 
 // Any constant: serializes updaters on the same database.

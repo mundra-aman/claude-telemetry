@@ -13,6 +13,14 @@ The Hub dashboard records Claude Code usage from `hub@cognerd.ai` on enrolled ma
 
 The collector uses the signed-in event email locally and sends the pinned UUID as an ingestion check. Supabase stores the pinned UUID once and the enrollment key as a hash. Keep the raw enrollment and loopback keys in your secret manager. The collector trusts each enrolled machine and the events emitted by its Claude Code installation. It cannot backfill or attribute old ccusage rows. Coverage starts at enrollment, while Claude Code exports usage to a running collector.
 
+## Optional request details for the local service collector
+
+Apply migration `013_hub_metrics.sql` through Settings → Database. The Efficiency and Sync Health pages can still use daily usage and sync logs without it. Request details and queue snapshots require the local service collector with an existing Hub-filtered SQLite `events` table. Legacy ccusage agents and the dedicated `cc-telemetry-hub` RPC collector do not publish these extras.
+
+On an existing trusted service host, place `agent/claude_telemetry/hub_metrics.py` alongside the local collector. Once per minute, including idle periods, call `publish_metrics(path, client, machine)` with the existing queue path, authenticated service HTTP client rooted at the project's `/rest/v1/`, and registered machine UUID. Handle failures separately from the daily upload and retry on the next tick. Keep the queue tied to a single machine and project. Never distribute service credentials to additional machines for this feature.
+
+Each pass sends up to 500 retained Hub requests, including events already in the filtered queue. Rows contain a stable random UUID, machine, UTC day, model and estimated cost in microdollars. These costs describe the same requests as daily totals. Pending counts each local request once if its daily total or detail still awaits upload. A snapshot can go stale during an outage. Confirm a new snapshot in Sync Health after restarting the collector. Request rows persist until machine deletion or explicit database cleanup.
+
 ## Set up a separate Hub dashboard
 
 1. Apply the standard numbered migrations in a fresh Supabase project, then run [`supabase/hub-only.sql`](../supabase/hub-only.sql) once. It refuses a project with registered machines and disables legacy writes. Use this project's database and Auth settings for the Hub dashboard. Leave the existing dashboard on its current project.

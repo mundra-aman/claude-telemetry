@@ -586,3 +586,40 @@ export function requestAgentUpdate(): Promise<{ message: string; requested: stri
 export function sendReleasePreview(): Promise<{ ok: boolean }> {
   return postJson("versions", { action: "telegram_preview" });
 }
+
+export interface EfficiencyData {
+  usage: import("./efficiency").Usage[];
+  requests: {
+    count: number;
+    cost_micros: number;
+    items: Array<{ machine_id: string; name: string; date: string; model: string; cost_micros: number }>;
+  } | null;
+}
+
+export interface SyncData {
+  machines: Array<{
+    id: string;
+    name: string;
+    last_sync_at: string | null;
+    sync_interval_minutes: number | null;
+    pending: number | null;
+    reported_at: string | null;
+  }>;
+  logs: Array<{
+    machine_id: string;
+    name: string;
+    synced_at: string;
+    source: string;
+    duration_ms: number | null;
+    records_upserted: number | null;
+    error_count: number;
+    diagnostic: string | null;
+  }>;
+  queue_available: boolean;
+}
+
+export function fetchMetrics(view: "efficiency" | "sync", start: string, end: string, machineId?: string) {
+  return fetchJson<EfficiencyData | SyncData>("telemetry-metrics", {
+    view, start_date: start, end_date: end, machine_id: machineId,
+  });
+}
