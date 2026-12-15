@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { generateAgentConfig, type AgentConfig } from "../lib/api";
+import { fetchAgentDeploymentMode, generateAgentConfig, type AgentConfig } from "../lib/api";
 
 type OS = "windows" | "linux" | "macos";
 
@@ -155,6 +155,7 @@ function OneTimeKeyModal({
 }
 
 export function Deploy() {
+  const [deployment, setDeployment] = useState<"loading" | "hub" | "legacy" | "unavailable">("loading");
   const [os, setOs] = useState<OS>(detectOS);
   const [machineName, setMachineName] = useState("");
   const [config, setConfig] = useState<AgentConfig | null>(null);
@@ -162,6 +163,18 @@ export function Deploy() {
   const [error, setError] = useState<string | null>(null);
   const [showKeyModal, setShowKeyModal] = useState(false);
   const [oneTimeKey, setOneTimeKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchAgentDeploymentMode()
+      .then(({ hub_only }) => {
+        if (active) setDeployment(hub_only ? "hub" : "legacy");
+      })
+      .catch(() => {
+        if (active) setDeployment("unavailable");
+      });
+    return () => { active = false; };
+  }, []);
 
   // Auto-suggest machine name when OS changes or on mount
   useEffect(() => {
@@ -199,6 +212,28 @@ export function Deploy() {
   };
 
   const commands = config ? getCommands(os, config, machineName) : [];
+
+  if (deployment === "hub") {
+    return (
+      <section className="card mx-auto max-w-3xl space-y-3 p-5">
+        <h2 className="text-xl font-semibold">Enrol a Hub machine</h2>
+        <p className="text-sm text-slate-400">
+          Ask your administrator for a machine enrollment key, then run <code>cc-telemetry-hub</code>.
+        </p>
+        <p className="text-sm text-slate-400">
+          This dashboard tracks dated model costs and token counts for hub@cognerd.ai.
+          Session details, project paths, billing blocks and plan limits are unavailable in Hub mode.
+        </p>
+      </section>
+    );
+  }
+  if (deployment !== "legacy") {
+    return (
+      <p className="text-sm text-slate-400" role="status">
+        {deployment === "loading" ? "Checking deployment mode…" : "Could not verify deployment mode. Reload to try again."}
+      </p>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">

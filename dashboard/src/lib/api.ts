@@ -194,6 +194,10 @@ export interface AgentConfig {
   service_key: string;
 }
 
+export function fetchAgentDeploymentMode(): Promise<{ hub_only: boolean }> {
+  return fetchJson("generate-agent-config");
+}
+
 export async function generateAgentConfig(
   name: string,
   os: string,

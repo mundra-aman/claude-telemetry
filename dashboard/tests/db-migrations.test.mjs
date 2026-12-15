@@ -261,7 +261,38 @@ env = { ...env, SUPABASE_URL: `https://${REF}.supabase.co` };
 const mw = readFileSync(`${repo}/dashboard/functions/_middleware.ts`, "utf8");
 check("the route needs a signed-in user (not a public path)", !mw.includes("db-migrations"));
 
-for (const name of ["migtest_a", "migtest_b", "migtest_c", "migtest_c2", "migtest_d", "migtest_e"]) {
+const hubSql = readFileSync(`${repo}/supabase/hub-only.sql`, "utf8");
+db = "migtest_a";
+const dirty = await psqlStdin(db, hubSql);
+check("Hub setup refuses a database that already has machines", !dirty.ok && /requires a clean telemetry database/.test(dirty.err));
+check("aborted Hub setup leaves the old deployment intact", !(await exists("to_regnamespace('hub_telemetry')")));
+
+db = "migtest_hub";
+await freshDb(db, latest);
+await q(db, "GRANT INSERT, UPDATE ON public.daily_usage, public.machines TO service_role");
+const hub = await psqlStdin(db, hubSql);
+assert.ok(hub.ok, hub.err);
+check("Hub mode disables the legacy writes", await q(db, `
+  SELECT NOT has_table_privilege('service_role', 'public.daily_usage', 'INSERT')
+     AND NOT has_table_privilege('service_role', 'public.machines', 'UPDATE')
+     AND NOT has_function_privilege('authenticated', 'public.ingest_hub_usage(text,uuid,jsonb)', 'EXECUTE')
+`) === "t");
+const account = "c01d1a12-1234-4234-8234-0123456789ab";
+await q(db, `INSERT INTO hub_telemetry.account(account_uuid) VALUES ('${account}')`);
+const machineKey = await q(db, "SELECT machine_key FROM hub_telemetry.enroll_machine('Hub test machine')");
+const event = (id, date = "clock_timestamp()") => `jsonb_build_object(
+  'event_id', repeat('${id}', 64), 'occurred_at', ${date}, 'model', 'claude-opus-4-8',
+  'cost_micros', 23, 'input_tokens', 10, 'output_tokens', 4, 'cache_read_tokens', 3, 'cache_creation_tokens', 2)`;
+const batch = `jsonb_build_array(${event("a")}, ${event("a")}, ${event("b")}, ${event("c", "'2000-01-01'")})`;
+const sendHub = (key, uuid) => q(db, `SET ROLE anon; SELECT public.ingest_hub_usage('${key}', '${uuid}', ${batch})`);
+await assert.rejects(() => sendHub("0".repeat(64), account), /Invalid Hub enrollment/);
+await assert.rejects(() => sendHub(machineKey, "00000000-0000-0000-0000-000000000000"), /Invalid Hub enrollment/);
+check("Hub requires both the enrollment and pinned Claude account", await q(db, "SELECT count(*) FROM public.daily_usage") === "0");
+check("Hub deduplicates requests and excludes events predating enrollment", await sendHub(machineKey, account) === "2");
+check("Hub upload retries do not add usage again", await sendHub(machineKey, account) === "0");
+check("Hub stores exact microdollar costs and token counters", await q(db, "SELECT sum(cost_usd), sum(total_tokens) FROM public.daily_usage") === "0.000046|38");
+
+for (const name of ["migtest_a", "migtest_b", "migtest_c", "migtest_c2", "migtest_d", "migtest_e", "migtest_hub"]) {
   await run(PSQL, [...CONN, "-d", "postgres", "-c", `DROP DATABASE IF EXISTS ${name} WITH (FORCE)`]);
 }
 console.log(results.join("\n"));

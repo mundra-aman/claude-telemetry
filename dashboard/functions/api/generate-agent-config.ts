@@ -1,7 +1,24 @@
-interface Env {
-  SUPABASE_URL: string;
-  SUPABASE_SERVICE_KEY: string;
+import { json, sb, type SbEnv } from "../_shared/supabase.js";
+
+async function hubMode(env: SbEnv): Promise<boolean | null> {
+  try {
+    const response = await sb(env, "rpc/is_hub_telemetry");
+    const body = await response.json();
+    if (response.ok && body === true) return true;
+    if (response.status === 404 && body && typeof body === "object" && "code" in body && body.code === "PGRST202") {
+      return false;
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
+
+export const onRequestGet: PagesFunction<SbEnv> = async ({ env }) => {
+  const hubOnly = await hubMode(env);
+  if (hubOnly === null) return json({ error: "Could not verify the telemetry deployment mode." }, 503);
+  return json({ hub_only: hubOnly });
+};
 
 function generateUUID(): string {
   return crypto.randomUUID();
@@ -14,7 +31,7 @@ function generateApiKey(): string {
   return `ct_${hex}`;
 }
 
-export const onRequestPost: PagesFunction<Env> = async (context) => {
+export const onRequestPost: PagesFunction<SbEnv> = async (context) => {
   const body = (await context.request.json()) as {
     name?: string;
     os?: string;
@@ -26,6 +43,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       { status: 400, headers: { "Content-Type": "application/json" } },
     );
   }
+
+  const hubOnly = await hubMode(context.env);
+  if (hubOnly === null) return json({ error: "Could not verify the telemetry deployment mode." }, 503);
+  if (hubOnly) return json({ error: "Use Hub machine enrollment for this dashboard." }, 409);
 
   const machine_id = generateUUID();
   const api_key = generateApiKey();

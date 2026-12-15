@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { transform } from "esbuild";
+import { fileURLToPath } from "node:url";
+import { build, transform } from "esbuild";
 
 async function loadTypeScript(path) {
   const source = await readFile(new URL(path, import.meta.url), "utf8");
@@ -48,3 +49,38 @@ for (const { upstream, expected, fallback } of [
   assert.deepEqual(await response.json(), expected);
 }
 console.log("Machine summary API passed.");
+
+const { outputFiles } = await build({
+  entryPoints: [fileURLToPath(new URL("../functions/api/generate-agent-config.ts", import.meta.url))],
+  bundle: true, format: "esm", platform: "neutral", write: false,
+});
+const deploy = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString("base64")}`);
+for (const { status, marker, expected } of [
+  { status: 200, marker: true, expected: 409 },
+  { status: 404, marker: { code: "PGRST202" }, expected: 200 },
+  { status: 503, marker: {}, expected: 503 },
+]) {
+  const paths = [];
+  globalThis.fetch = async (url) => {
+    const pathname = new URL(url).pathname;
+    paths.push(pathname);
+    return pathname.endsWith("/is_hub_telemetry") ? Response.json(marker, { status }) : Response.json([]);
+  };
+  const env = { SUPABASE_URL: "https://fixture.invalid", SUPABASE_SERVICE_KEY: "test-only" };
+  const get = await deploy.onRequestGet({ env });
+  assert.equal(get.status, status === 503 ? 503 : 200);
+  if (get.ok) assert.deepEqual(await get.json(), { hub_only: marker === true });
+  paths.length = 0;
+  const response = await deploy.onRequestPost({
+    env,
+    request: new Request("https://dashboard.invalid/api/generate-agent-config", {
+      method: "POST", body: JSON.stringify({ name: "fixture" }),
+    }),
+  });
+  assert.equal(response.status, expected);
+  assert.deepEqual(paths, expected === 200
+    ? ["/rest/v1/rpc/is_hub_telemetry", "/rest/v1/machines"]
+    : ["/rest/v1/rpc/is_hub_telemetry"]);
+  if (!response.ok) assert.ok(!(await response.text()).includes("test-only"));
+}
+console.log("Hub dashboard registration guard passed.");
