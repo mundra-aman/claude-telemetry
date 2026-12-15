@@ -21,7 +21,6 @@ const MODEL_COSTS = [
   { key: "opus_cost", name: "Opus", color: familyColor("opus") },
   { key: "sonnet_cost", name: "Sonnet", color: familyColor("sonnet") },
   { key: "haiku_cost", name: "Haiku", color: familyColor("haiku") },
-  { key: "other_cost", name: "Other", color: "#94a3b8" },
 ] as const;
 
 export function Machines() {
@@ -48,10 +47,18 @@ export function Machines() {
   }, []);
 
   const totalCost = machines.reduce((s, m) => s + m.total_cost, 0);
-  const hasModelSplit = machines.every((m) => MODEL_COSTS.every(({ key }) => m[key] != null));
-  const chartModels = MODEL_COSTS.filter(({ key }) =>
-    key !== "other_cost" || machines.some((m) => Number(m[key]) !== 0),
+  const hasModelSplit = machines.every((m) =>
+    m.other_cost != null && MODEL_COSTS.every(({ key }) => m[key] != null),
   );
+  const hasFable = machines.every((m) => m.fable_cost != null && m.remaining_cost != null);
+  const otherKey = hasFable ? "remaining_cost" : "other_cost";
+  const chartModels = [
+    ...MODEL_COSTS,
+    ...(hasFable ? [{ key: "fable_cost", name: "Fable", color: familyColor("fable") } as const] : []),
+    ...(machines.some((m) => Number(m[otherKey] ?? 0) !== 0)
+      ? [{ key: otherKey, name: "Other", color: "#94a3b8" } as const]
+      : []),
+  ];
 
   const handleDelete = useCallback(async () => {
     if (!deleteTarget) return;
@@ -103,6 +110,9 @@ export function Machines() {
           <h3 className="mb-4 text-sm font-medium">Cost by Machine</h3>
           {!hasModelSplit && (
             <p className="mb-3 text-xs text-slate-400">Update the database in Settings to see the model split.</p>
+          )}
+          {hasModelSplit && !hasFable && (
+            <p className="mb-3 text-xs text-slate-400">Update the database in Settings to see Fable separately.</p>
           )}
           <ResponsiveContainer width="100%" height={Math.max(200, machines.length * 28 + 56)}>
             <BarChart
