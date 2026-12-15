@@ -41,6 +41,7 @@ Changelog = "https://github.com/RyanTech00/claude-telemetry/releases"
 
 [project.scripts]
 cc-telemetry = "claude_telemetry.cli:main"
+cc-telemetry-hub = "claude_telemetry.hub:main"
 
 [project.optional-dependencies]
 dev = [

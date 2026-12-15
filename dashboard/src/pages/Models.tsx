@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { rangeToDate, formatTokens } from "../lib/dateUtils";
+import { rangeToDate, formatTokens, type DateFilter } from "../lib/dateUtils";
 import { DateRangePicker } from "../components/filters/DateRangePicker";
 import { EffortBreakdown } from "../components/charts/EffortBreakdown";
 import { useModelUsage } from "../hooks/useModelUsage";
@@ -8,7 +8,7 @@ import { ChartTooltip, AXIS_TICK, GRID_STROKE } from "../components/charts/chart
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from "recharts";
 
 export function Models() {
-  const [range, setRange] = useState("30d");
+  const [range, setRange] = useState<DateFilter>("30d");
   const dateRange = useMemo(() => rangeToDate(range), [range]);
   const { rows, exact, loading } = useModelUsage(dateRange);
 

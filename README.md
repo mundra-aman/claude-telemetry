@@ -28,6 +28,7 @@ This fork includes:
 - Sign-in with a code from your Telegram bot, alongside the password
 - Flexible ccusage JSON parsing (upstream now bundles Node.js and a pinned ccusage, so `npx` is no longer needed)
 - Synced with upstream v0.4.0
+- Optional [Hub-only Claude Code telemetry](docs/hub-telemetry.md) for enrolled machines and a dedicated dashboard
 
 ## Production Inventory
 

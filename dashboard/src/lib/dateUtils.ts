@@ -8,9 +8,29 @@ export function today(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-export function rangeToDate(range: string): { start: string; end: string } {
-  const days = range === "7d" ? 7 : range === "90d" ? 90 : 30;
-  return { start: daysAgo(days), end: today() };
+export interface DateRange {
+  start: string;
+  end: string;
+}
+
+export type DateFilter = "today" | "7d" | "30d" | "90d" | DateRange;
+
+function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000-")) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+export function isDateRange({ start, end }: DateRange): boolean {
+  return isCalendarDate(start) && isCalendarDate(end) && start <= end;
+}
+
+export function rangeToDate(range: DateFilter, now = new Date()): DateRange {
+  if (typeof range !== "string") return range;
+  const days = { today: 1, "7d": 7, "30d": 30, "90d": 90 }[range];
+  const start = new Date(now);
+  start.setUTCDate(start.getUTCDate() - days + 1);
+  return { start: start.toISOString().slice(0, 10), end: now.toISOString().slice(0, 10) };
 }
 
 export interface WeeklyData {

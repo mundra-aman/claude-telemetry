@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react";
 import { useUsageData } from "../hooks/useUsageData";
 import { usePreferences } from "../hooks/usePreferences";
-import { rangeToDate } from "../lib/dateUtils";
+import { rangeToDate, type DateFilter } from "../lib/dateUtils";
 import { DateRangePicker } from "../components/filters/DateRangePicker";
 import { MetricCard } from "../components/cards/MetricCard";
 import { EmptyState } from "../components/EmptyState";
@@ -55,7 +55,7 @@ const PIE_COLORS = [
 ];
 
 export function Projects() {
-  const [range, setRange] = useState("30d");
+  const [range, setRange] = useState<DateFilter>("30d");
   const dateRange = useMemo(() => rangeToDate(range), [range]);
   const { projects, loading } = useUsageData(dateRange);
 
@@ -94,7 +94,7 @@ export function Projects() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-semibold">Projects</h2>
         <DateRangePicker value={range} onChange={setRange} />
       </div>

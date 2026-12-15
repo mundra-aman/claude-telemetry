@@ -36,6 +36,10 @@ export interface MachineSummaryRow {
   machine_id: string;
   machine_name: string;
   total_cost: number;
+  opus_cost?: number;
+  sonnet_cost?: number;
+  haiku_cost?: number;
+  other_cost?: number;
   total_tokens: number;
   days_active: number;
   last_activity: string;
