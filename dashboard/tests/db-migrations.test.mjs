@@ -168,46 +168,6 @@ check("agent_updates: one open request per machine and version, versions must lo
 check("schema_migrations: row level security on, no access for anon/authenticated",
   (await q(db, "select relrowsecurity from pg_class where relname='schema_migrations'")) === "t" &&
   (await q(db, "select has_table_privilege('anon','public.schema_migrations','select') or has_table_privilege('authenticated','public.schema_migrations','select')")) === "f");
-check("Hub metrics are service-only and deleted with the machine", await (async () => {
-  for (const table of ["hub_request_metrics", "hub_queue_status"]) {
-    assert.equal(await q(db, `SELECT relrowsecurity
-      AND NOT has_table_privilege('anon', oid, 'SELECT,INSERT,UPDATE,DELETE')
-      AND NOT has_table_privilege('authenticated', oid, 'SELECT,INSERT,UPDATE,DELETE')
-      AND has_table_privilege('service_role', oid, 'SELECT')
-      AND has_table_privilege('service_role', oid, 'INSERT')
-      FROM pg_class WHERE oid='public.${table}'::regclass`), "t");
-  }
-  const id = await q(db, "WITH m AS (INSERT INTO machines(name,api_key) VALUES ('metrics','metrics-key') RETURNING id) SELECT id FROM m");
-  await q(db, `INSERT INTO hub_request_metrics(machine_id,request_id,date,model,cost_micros)
-    VALUES ('${id}',gen_random_uuid(),current_date,'claude-sonnet',123)`);
-  await q(db, `INSERT INTO hub_queue_status(machine_id,pending,reported_at) VALUES ('${id}',1,now())
-    ON CONFLICT (machine_id) DO UPDATE SET pending=EXCLUDED.pending`);
-  await q(db, `DELETE FROM machines WHERE id='${id}'`);
-  return await q(db, "SELECT (SELECT count(*) FROM hub_request_metrics)+(SELECT count(*) FROM hub_queue_status)") === "0";
-})());
-check("Hub request summary restricts access, filters active machines and sums beyond the top 100", await (async () => {
-  const fn = "public.hub_request_summary(date,date,uuid)";
-  assert.equal(await q(db, `SELECT has_function_privilege('service_role','${fn}','EXECUTE')
-      AND NOT has_function_privilege('anon','${fn}','EXECUTE')
-      AND NOT has_function_privilege('authenticated','${fn}','EXECUTE')`), "t");
-  const id = await q(db, "WITH m AS (INSERT INTO machines(name,api_key) VALUES ('fixture','hub-report') RETURNING id) SELECT id FROM m");
-  await q(db, `INSERT INTO hub_request_metrics(machine_id,request_id,date,model,cost_micros)
-    SELECT '${id}',gen_random_uuid(),'2026-12-15','claude-sonnet',n FROM generate_series(1,101) n`);
-  const summary = async (machine = "") => JSON.parse(await q(db,
-    `SELECT public.hub_request_summary('2026-12-15','2026-12-15'${machine})::text`));
-  const result = await summary(`, '${id}'`);
-  assert.equal(result.count, 101);
-  assert.equal(result.cost_micros, 5151);
-  assert.equal(result.items.length, 100);
-  assert.deepEqual(result.items[0], { machine_id: id, name: "fixture", model: "claude-sonnet", date: "2026-12-15", cost_micros: 101 });
-  assert.equal(result.items[99].cost_micros, 2);
-  const empty = { count: 0, cost_micros: 0, items: [] };
-  assert.deepEqual(await summary(", gen_random_uuid()"), empty);
-  await q(db, `UPDATE machines SET is_active=false WHERE id='${id}'`);
-  assert.deepEqual(await summary(), empty);
-  await q(db, `DELETE FROM machines WHERE id='${id}'`);
-  return true;
-})());
 check("machine model summary: inclusive date, independent machine totals, inactive excluded", await (async () => {
   const inserted = await psqlStdin(db, `
     INSERT INTO machines (name, api_key, is_active)

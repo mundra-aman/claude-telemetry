@@ -12,7 +12,6 @@ type Usage = {
   cache_creation_tokens: number;
   cost_usd: number;
 };
-type Detail = Pick<Usage, "machine_id" | "name" | "model"> & { date: string; cost_micros: number };
 type Joined<T> = Omit<T, "name"> & { machines: { name: string } };
 
 class RangeTooLarge extends Error {}
@@ -23,39 +22,17 @@ async function read<T>(env: SbEnv, table: string, params: URLSearchParams, consu
   for (let page = 0; page < 22; page++) {
     params.set("offset", String(offset));
     const response = await sb(env, table + "?" + params, { headers: { Prefer: "count=exact" } });
-    if (!response.ok) {
-      if (!page && table.startsWith("hub_") && response.status === 404) {
-        const error = await response.json() as { code?: string };
-        if (error.code === "PGRST205" || error.code === "42P01") return false;
-      }
-      throw new Error();
-    }
+    if (!response.ok) throw new Error();
     const rows = await response.json() as T[];
     const range = response.headers.get("content-range");
     const total = Number(range?.match(/\/(\d+)$/)?.[1]);
     if (!Array.isArray(rows) || !Number.isSafeInteger(total)) throw new Error();
     consume(rows);
     offset += rows.length;
-    if (offset >= total) return true;
+    if (offset >= total) return;
     if (!rows.length) throw new Error();
   }
   throw new RangeTooLarge();
-}
-
-async function requestSummary(env: SbEnv, { start, end, machine }: Filter) {
-  const p = new URLSearchParams({ p_start: start, p_end: end });
-  if (machine) p.set("p_machine", machine);
-  const response = await sb(env, "rpc/hub_request_summary?" + p);
-  if (!response.ok) {
-    const error = await response.json() as { code?: string };
-    if (error.code === "PGRST202" || error.code === "42883") return null;
-    throw new Error();
-  }
-  const { count, cost_micros, items } = await response.json() as { count: number; cost_micros: number; items: Detail[] };
-  return {
-    count, cost_micros,
-    items: items.map(({ machine_id, name, model, date, cost_micros }) => ({ machine_id, name, model, date, cost_micros })),
-  };
 }
 
 async function efficiency(env: SbEnv, filter: Filter) {
@@ -69,22 +46,19 @@ async function efficiency(env: SbEnv, filter: Filter) {
   if (machine) p.set("machine_id", "eq." + machine);
   p.append("date", "gte." + start);
   p.append("date", "lte." + end);
-  const [, requests] = await Promise.all([
-    read<Joined<Usage>>(env, "daily_usage", p, rows => {
-      for (const row of rows) {
-        const { machine_id, model, machines } = row;
-        const key = machine_id + ":" + model;
-        const total = totals.get(key) ?? {
-          machine_id, model, name: machines.name, input_tokens: 0, output_tokens: 0,
-          cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 0,
-        };
-        for (const field of fields) total[field] += Number(row[field] ?? 0);
-        totals.set(key, total);
-      }
-    }),
-    requestSummary(env, filter),
-  ]);
-  return json({ usage: [...totals.values()], requests });
+  await read<Joined<Usage>>(env, "daily_usage", p, rows => {
+    for (const row of rows) {
+      const { machine_id, model, machines } = row;
+      const key = machine_id + ":" + model;
+      const total = totals.get(key) ?? {
+        machine_id, model, name: machines.name, input_tokens: 0, output_tokens: 0,
+        cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 0,
+      };
+      for (const field of fields) total[field] += Number(row[field] ?? 0);
+      totals.set(key, total);
+    }
+  });
+  return json({ usage: [...totals.values()] });
 }
 
 type SyncLog = {
@@ -101,7 +75,6 @@ type Machine = {
   sync_interval_minutes: number | null;
   sync_log: SyncLog[];
 };
-type Snapshot = { machine_id: string; pending: number; reported_at: string };
 const sources = new Set(["daily_usage", "sessions", "effort_usage", "rate_limits", "stats_extra", "blocks", "hub-otel"]);
 
 function diagnostic(errors: string[] | null) {
@@ -121,31 +94,19 @@ async function sync(env: SbEnv, { start, end, machine }: Filter) {
   });
   fleet.append("sync_log.synced_at", "gte." + start + "T00:00:00Z");
   fleet.append("sync_log.synced_at", "lte." + end + "T23:59:59.999999Z");
-  const queue = new URLSearchParams({ select: "machine_id,pending,reported_at", order: "machine_id.asc" });
-  if (machine) {
-    fleet.set("id", "eq." + machine);
-    queue.set("machine_id", "eq." + machine);
-  }
+  if (machine) fleet.set("id", "eq." + machine);
   const rows: Machine[] = [];
-  const snapshots = new Map<string, Snapshot>();
-  const [, queue_available] = await Promise.all([
-    read<Machine>(env, "machines", fleet, page => rows.push(...page)),
-    read<Snapshot>(env, "hub_queue_status", queue, page => {
-      for (const snapshot of page) snapshots.set(snapshot.machine_id, snapshot);
-    }),
-  ]);
-  const machines = rows.map(({ id, name, last_sync_at, sync_interval_minutes }) => {
-    const snapshot = snapshots.get(id);
-    return { id, name, last_sync_at, sync_interval_minutes,
-      pending: snapshot?.pending ?? null, reported_at: snapshot?.reported_at ?? null };
-  });
+  await read<Machine>(env, "machines", fleet, page => rows.push(...page));
+  const machines = rows.map(({ id, name, last_sync_at, sync_interval_minutes }) => ({
+    id, name, last_sync_at, sync_interval_minutes,
+  }));
   const logs = rows.flatMap(({ id, name, sync_log }) =>
     sync_log.map(({ synced_at, source, duration_ms, records_upserted, errors }) => ({
       machine_id: id, name, synced_at, source: sources.has(source) ? source : "unknown",
       duration_ms, records_upserted, error_count: errors?.length ?? 0, diagnostic: diagnostic(errors),
     })),
   ).sort((a, b) => Date.parse(b.synced_at) - Date.parse(a.synced_at));
-  return json({ machines, logs, queue_available });
+  return json({ machines, logs });
 }
 
 export const onRequestGet: PagesFunction<SbEnv> = async ({ env, request }) => {

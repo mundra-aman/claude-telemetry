@@ -589,11 +589,6 @@ export function sendReleasePreview(): Promise<{ ok: boolean }> {
 
 export interface EfficiencyData {
   usage: import("./efficiency").Usage[];
-  requests: {
-    count: number;
-    cost_micros: number;
-    items: Array<{ machine_id: string; name: string; date: string; model: string; cost_micros: number }>;
-  } | null;
 }
 
 export interface SyncData {
@@ -602,8 +597,6 @@ export interface SyncData {
     name: string;
     last_sync_at: string | null;
     sync_interval_minutes: number | null;
-    pending: number | null;
-    reported_at: string | null;
   }>;
   logs: Array<{
     machine_id: string;
@@ -615,7 +608,6 @@ export interface SyncData {
     error_count: number;
     diagnostic: string | null;
   }>;
-  queue_available: boolean;
 }
 
 export function fetchMetrics(view: "efficiency" | "sync", start: string, end: string, machineId?: string) {

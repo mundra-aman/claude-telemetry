@@ -111,11 +111,11 @@ function Breakdown({ label, groups }: { label: string; groups: ReturnType<typeof
     ])} />;
 }
 
-function Efficiency({ usage, requests }: EfficiencyData) {
+function Efficiency({ usage }: EfficiencyData) {
   const { total, machines, models } = summarize(usage);
+  if (!usage.length) return <p className="card p-5 text-sm text-slate-400">No daily usage reported for this selection.</p>;
   return (
     <>
-      {usage.length ? <>
         <Highlights items={[
           ["Cache read share", percent(total.reuse), formatTokens(total.reads) + " tokens reused"],
           ["Cache writes", formatTokens(total.writes), "Tokens added to cache"],
@@ -125,23 +125,11 @@ function Efficiency({ usage, requests }: EfficiencyData) {
         <p className="text-xs text-slate-400">Includes all reported usage. Older collectors may combine accounts.</p>
         <Breakdown label="Machine" groups={machines} />
         <Breakdown label="Model" groups={models} />
-      </> : <p className="card p-5 text-sm text-slate-400">No daily usage reported for this selection.</p>}
-      <Panel title="Hub requests"
-        hint={!requests ? "Apply database migration 013 to enable request details."
-          : !requests.count ? "No individual requests reported for this selection. Requires a compatible Hub collector."
-          : requests.count.toLocaleString() + " reported · $" + (requests.cost_micros / requests.count / 1e6).toFixed(6) + " average · Highest costs first, up to 100 requests. Already included in usage when synced."}
-        columns={["Machine", "Day (UTC)", "Model", "Request cost"]}
-        rows={requests?.items.map(item => [item.name, item.date, item.model, "$" + (item.cost_micros / 1e6).toFixed(6)]) ?? []} />
     </>
   );
 }
 
-function SyncHealth({ machines, logs, queue_available }: SyncData) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
+function SyncHealth({ machines, logs }: SyncData) {
   if (!machines.length) return <p className="card p-5 text-sm text-slate-400">No active machines for this selection.</p>;
 
   const failed = logs.filter(log => log.error_count > 0);
@@ -154,29 +142,23 @@ function SyncHealth({ machines, logs, queue_available }: SyncData) {
   return (
     <>
       <Highlights items={[
-        ["Online now", fleet.filter(m => m.status.label === "Online").length + " / " + fleet.length, "Based on last sync"],
+        ["Online at refresh", fleet.filter(m => m.status.label === "Online").length + " / " + fleet.length, "Based on last sync"],
         ["Logs with errors", logs.length ? String(failed.length) : "—", logs.length + " entries shown"],
         ["Records uploaded", counts.length ? counts.reduce((a, b) => a + b).toLocaleString() : "—", "Rows across shown entries"],
         ["Mean duration", durations.length ? Math.round(durations.reduce((a, b) => a + b) / durations.length) + " ms" : "—", durations.length + " timed entries"],
       ]} />
       {failed.length > 0 && (
         <p role="alert" className="rounded-xl border border-rose-400/25 bg-rose-400/10 p-4 text-sm text-rose-400">
-          Latest reported error · {failed[0].name} · {failed[0].diagnostic} · {formatDateTime(failed[0].synced_at)}
+          Latest error shown · {failed[0].name} · {failed[0].diagnostic} · {formatDateTime(failed[0].synced_at)}
         </p>
       )}
       <Panel title="Fleet status"
-        hint={"Last sync and queue snapshots are independent of date filters. " + (queue_available
-          ? "Pending uploads are last reported by Hub collectors. Snapshots over 15 minutes old are marked stale."
-          : "Apply database migration 013 to see pending uploads.")}
-        columns={["Machine", "Status", "Last sync", "Pending", "Queue as of", "Latest error in range"]}
+        hint="Last sync is independent of date filters. Errors reflect the latest 20 entries per machine in the selected range."
+        columns={["Machine", "Status", "Last sync", "Latest error shown"]}
         rows={fleet.map(m => [
           m.name,
           <span className="inline-flex items-center gap-2"><span className={"size-2 rounded-full " + m.status.color} />{m.status.label}</span>,
-          formatDateTime(m.last_sync_at) ?? "Never", m.pending ?? "—",
-          m.reported_at ? <span>
-            {now - Date.parse(m.reported_at) > 900_000 && <span className="text-amber-400">Stale · </span>}
-            {formatDateTime(m.reported_at)}
-          </span> : "—",
+          formatDateTime(m.last_sync_at) ?? "Never",
           m.failure ? <span className="text-rose-400">{m.failure.diagnostic} · {formatDateTime(m.failure.synced_at)}</span> : "—",
         ])} />
       <Panel title="Upload history"
